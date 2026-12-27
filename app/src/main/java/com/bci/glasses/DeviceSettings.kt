@@ -54,13 +54,15 @@ data class DeviceSettings(
         private const val KEY_UDP_IP = "udp_bridge_ip"
         private const val KEY_UDP_PORT = "udp_bridge_port"
         private const val KEY_UDP_SHARED_SECRET = "udp_shared_secret"
+        private const val KEY_STREAM_LAYOUT_32_MIGRATED = "stream_layout_32_migrated"
 
         fun load(context: Context): DeviceSettings {
             removeLegacyModels(context)
             val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             preferences.getString(KEY_PROFILE_JSON, null)?.let { json ->
                 runCatching { DeviceProfileJson.decode(json) }
-                .onSuccess { profile ->
+                    .onSuccess { stored ->
+                        val profile = stored
                         return DeviceSettings(profile).also { loaded ->
                             if (json != DeviceProfileJson.encode(profile)) loaded.save(context)
                         }
@@ -68,13 +70,54 @@ data class DeviceSettings(
                     .onFailure { Log.e(TAG, "Stored profile is invalid; migrating legacy settings", it) }
             }
 
-            val profile = if (hasLegacySettings(preferences)) {
+            val base = if (hasLegacySettings(preferences)) {
                 migrateLegacySettings(preferences)
             } else {
-                // The installed SSVEP-8 Recorder montage is the default capture source.
+                // 默认使用 8+1（SSVEP-8 montage）。
                 DeviceProfilePresets.neuracleNsw2ba0032SsvepMontage()
             }
+            val profile = base
             return DeviceSettings(profile).also { it.save(context) }
+        }
+
+        /** 修正 32+1 档案的通道映射：必须使用 EEGCap32-V7 的 32 通道顺序。 */
+        private fun ensure32ChannelLayout(profile: DeviceProfile): DeviceProfile {
+            val amplifier = profile.amplifier
+            if (amplifier.eegChannelCount != 32 || amplifier.eventChannelCount != 1) return profile
+            if (amplifier.channelMap == NeuracleChannelMapping.eegCap32V7ToModel) return profile
+            val base = DeviceProfilePresets.neuracleRecorder1000()
+            Log.i(TAG, "Repairing 32+1 channel map (${amplifier.channelMap.size} -> 30 entries)")
+            return profile.copy(
+                profileId = base.profileId,
+                displayName = "NSW2BA0032 Recorder 1000Hz（32+1 全通道）",
+                amplifier = amplifier.copy(channelMap = NeuracleChannelMapping.eegCap32V7ToModel),
+            )
+        }
+
+        /**
+         * 一次性把旧的 8+1（SSVEP montage）配置迁移为 32+1（EEGCap32-V7 全通道）。
+         * 只执行一次；之后用户在“采集设备档案”里手动选择的档案不会被覆盖。
+         */
+        private fun migrateStreamLayoutOnce(
+            preferences: SharedPreferences,
+            profile: DeviceProfile,
+        ): DeviceProfile {
+            if (preferences.getBoolean(KEY_STREAM_LAYOUT_32_MIGRATED, false)) return profile
+            preferences.edit().putBoolean(KEY_STREAM_LAYOUT_32_MIGRATED, true).apply()
+            val amplifier = profile.amplifier
+            if (amplifier.eegChannelCount == 32 && amplifier.eventChannelCount == 1) return profile
+            val base = DeviceProfilePresets.neuracleRecorder1000()
+            val migrated = profile.copy(
+                profileId = base.profileId,
+                displayName = "NSW2BA0032 Recorder 1000Hz（32+1 全通道）",
+                amplifier = base.amplifier.copy(
+                    adapter = amplifier.adapter,
+                    hosts = amplifier.hosts.ifEmpty { base.amplifier.hosts },
+                    port = amplifier.port,
+                ),
+            )
+            Log.i(TAG, "Migrating data stream layout to 32+1 (${migrated.profileId})")
+            return if (DeviceProfileValidator.validate(migrated).isValid) migrated else profile
         }
 
         fun presets(): List<DeviceProfile> = DeviceProfilePresets.all()

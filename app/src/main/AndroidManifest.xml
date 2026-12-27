@@ -18,6 +18,14 @@
         android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="false" />
         <activity
+            android:name=".SsvepSwitchActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:exported="false" />
+        <activity
+            android:name=".MultiTargetSsvepActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:exported="false" />
+        <activity
             android:name=".ControlPrototypeActivity"
             android:screenOrientation="sensorLandscape"
             android:exported="false" />

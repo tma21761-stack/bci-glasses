@@ -33,6 +33,20 @@ class PrototypeHomeActivity : Activity() {
             text = "进入脑电采集模式"
             setOnClickListener { startActivity(Intent(this@PrototypeHomeActivity, MainActivity::class.java)) }
         }, LinearLayout.LayoutParams(-1, 64))
+        root.addView(Button(this).apply {
+            text = "进入单目标 SSVEP 触发（10 Hz）"
+            isAllCaps = false
+            setOnClickListener {
+                startActivity(Intent(this@PrototypeHomeActivity, SsvepSwitchActivity::class.java))
+            }
+        }, LinearLayout.LayoutParams(-1, 64).apply { topMargin = 12 })
+        root.addView(Button(this).apply {
+            text = "进入多目标 SSVEP 实验（4 频率）"
+            isAllCaps = false
+            setOnClickListener {
+                startActivity(Intent(this@PrototypeHomeActivity, MultiTargetSsvepActivity::class.java))
+            }
+        }, LinearLayout.LayoutParams(-1, 64).apply { topMargin = 12 })
         root.addView(text("模拟模式不连接机械臂。采集模式保留原有Recorder数据接口。", 13f, Color.rgb(140, 160, 180)))
         setContentView(root)
     }

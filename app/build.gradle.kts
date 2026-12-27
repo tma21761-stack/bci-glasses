@@ -20,8 +20,8 @@ android {
         applicationId = "com.bci.glasses.prototype"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.10.0-prototype"
+        versionCode = 17
+        versionName = "0.11.0-prototype"
     }
 
     compileOptions {
