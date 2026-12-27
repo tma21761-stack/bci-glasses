@@ -24,11 +24,13 @@ data class MiMarker(
     val frameTimeNanos: Long,
     val wallTimeMillis: Long,
     val sequence: SampleSequenceEstimate,
+    val stageName: String = "MI",
+    val modality: MiTaskModality = MiTaskModality.MI,
 )
 
 /**
- * 运动想象（MI）个人标定会话记录器。
- * 负责写入原始脑电流、事件触发 Marker、试次标签与完整元数据。
+ * 运动想象（MI）及 ME 教 MI 1人预实验个人标定会话记录器。
+ * 负责写入原始脑电流、事件触发 Marker、试次标签（含任务模态 ME/MI/REST）与完整元数据。
  */
 class MiSessionRecorder(
     context: Context,
@@ -36,6 +38,7 @@ class MiSessionRecorder(
     private val sessionId: String,
     private val seed: Long,
     private val profile: DeviceProfile,
+    private val protocolMode: String = "MI_STANDARD",
 ) : NeuracleRawPacketObserver {
     private sealed interface QueueItem {
         data class Packet(val value: RawPacketSnapshot) : QueueItem
@@ -63,11 +66,12 @@ class MiSessionRecorder(
         require(sessionId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "会话编号格式无效" }
         markerFile.writeText(
             "block_id,trial_id,event_code,event_type,condition_label,condition_name,frame_time_ns," +
-                "wall_time_ms,sequence_floor,estimated_sequence,uncertainty_samples\n",
+                "wall_time_ms,sequence_floor,estimated_sequence,uncertainty_samples,stage_name,task_modality\n",
         )
         trialFile.writeText(
             "block_id,trial_id,practice,condition_label,condition_name,prepare_ms," +
-                "active_onset_sequence,active_offset_sequence,active_duration_ms,valid,invalid_reason\n",
+                "active_onset_sequence,active_offset_sequence,active_duration_ms,valid,invalid_reason," +
+                "stage_name,task_modality\n",
         )
         qualityFile.writeText(
             "block_id,trial_id,wall_time_ms,accepted,valid_channels,evaluated_channels,std_uv,max_abs_uv,reason\n",
@@ -103,13 +107,15 @@ class MiSessionRecorder(
                 marker.trialId,
                 marker.eventCode,
                 csv(marker.eventType),
-                marker.condition?.label?.toString().orEmpty(),
-                marker.condition?.shortName.orEmpty(),
+                if (marker.modality == MiTaskModality.REST) "" else marker.condition?.label?.toString().orEmpty(),
+                if (marker.modality == MiTaskModality.REST) "静息" else marker.condition?.shortName.orEmpty(),
                 marker.frameTimeNanos,
                 marker.wallTimeMillis,
                 marker.sequence.sequenceFloor,
                 marker.sequence.estimatedSequence,
                 marker.sequence.uncertaintySamples,
+                csv(marker.stageName),
+                csv(marker.modality.code),
             ).joinToString(",") + "\n",
         )
     }
@@ -123,19 +129,22 @@ class MiSessionRecorder(
         valid: Boolean,
         invalidReason: String,
     ) {
+        val isRest = trial.modality == MiTaskModality.REST
         trialFile.appendText(
             listOf(
                 trial.blockId,
                 trial.trialId,
                 trial.practice,
-                trial.condition.label,
-                trial.condition.shortName,
-                MiCalibrationSpec.PREPARE_MILLIS,
+                if (isRest) -1 else trial.condition.label,
+                if (isRest) "静息" else trial.condition.shortName,
+                if (isRest) 0L else MiCalibrationSpec.PREPARE_MILLIS,
                 onsetSequence,
                 offsetSequence,
                 activeDurationMillis,
                 valid,
                 csv(invalidReason),
+                csv(trial.stageName),
+                csv(trial.modality.code),
             ).joinToString(",") + "\n",
         )
     }
@@ -244,10 +253,15 @@ class MiSessionRecorder(
         val motorRawIndices = motorSlots.map { slot ->
             profile.amplifier.channelMap.entries.singleOrNull { it.value == slot }?.key
         }
+        val sensorimotorSlots = MiCalibrationSpec.SENSORIMOTOR_MODEL_SLOTS
+        val sensorimotorRawIndices = sensorimotorSlots.map { slot ->
+            profile.amplifier.channelMap.entries.singleOrNull { it.value == slot }?.key
+        }
 
         val json = JSONObject()
-            .put("schema_version", 2)
-            .put("paradigm", "MOTOR_IMAGERY")
+            .put("schema_version", 3)
+            .put("paradigm", if (protocolMode == "ME_TEACHES_MI_PILOT_1P") "ME_TEACHES_MI_PILOT" else "MOTOR_IMAGERY")
+            .put("protocol_mode", protocolMode)
             .put("status", status)
             .put("failure_reason", reason ?: JSONObject.NULL)
             .put("subject_id", subjectId)
@@ -269,6 +283,10 @@ class MiSessionRecorder(
             .put("motor_channel_names", JSONArray(MiCalibrationSpec.MOTOR_CHANNEL_NAMES))
             .put("motor_model_slots", JSONArray(motorSlots))
             .put("motor_raw_indices", JSONArray(motorRawIndices))
+            .put("sensorimotor_channel_names", JSONArray(MiCalibrationSpec.SENSORIMOTOR_CHANNEL_NAMES))
+            .put("sensorimotor_model_slots", JSONArray(sensorimotorSlots))
+            .put("sensorimotor_raw_indices", JSONArray(sensorimotorRawIndices))
+            .put("resting_baseline_millis", MiCalibrationSpec.RESTING_BASELINE_MILLIS)
             .put("prepare_millis", MiCalibrationSpec.PREPARE_MILLIS)
             .put("cue_millis", MiCalibrationSpec.CUE_MILLIS)
             .put("active_millis", MiCalibrationSpec.ACTIVE_MILLIS)

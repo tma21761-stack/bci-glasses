@@ -302,6 +302,7 @@ class MainActivity : Activity() {
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf(
+                    "ME 教 MI 1人预实验 (静息60s+8MI+12ME+40MI)",
                     "MI 左右手运动想象 (40次)",
                     "SSVEP 11 Hz 视觉诱发 (10次)",
                 ),
@@ -322,23 +323,35 @@ class MainActivity : Activity() {
             container.addView(this)
         }
         val user = field("用户 ID", settings.profile.user.userId)
-        val session = field("会话编号", "mi_${System.currentTimeMillis()}")
+        val session = field("会话编号", "pilot_memi_${System.currentTimeMillis()}")
 
+        val pilotDesc = "ME 教 MI 1人预实验（需 32+1 全通道档案，约 15 分钟）：" +
+            "Block 1 闭眼静息 60s -> Block 2 空手 8 次裸 MI -> Block 3 握海绵球 12 次真实 ME -> " +
+            "Block 4/5 拿走海绵球各 20 次纯 MI（共 60 次运动试次）。"
         val miDesc = "MI 范式：注视中心十字准备 2s -> 左右箭头提示 1.25s -> 运动想象 3.75s -> 休息 2s。分 2 组共 40 次（每组左右各 10 次）。"
         val ssvepDesc = "SSVEP 范式：共 10 次，每次准备 4s、11 Hz 闪烁 60s、休息 6s。"
-        descView.text = miDesc
+        descView.text = pilotDesc
 
         paradigmSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (position == 0) {
-                    descView.text = miDesc
-                    if (session.text.toString().startsWith("session_")) {
-                        session.setText("mi_${System.currentTimeMillis()}")
+                when (position) {
+                    0 -> {
+                        descView.text = pilotDesc
+                        if (!session.text.toString().startsWith("pilot_memi_")) {
+                            session.setText("pilot_memi_${System.currentTimeMillis()}")
+                        }
                     }
-                } else {
-                    descView.text = ssvepDesc
-                    if (session.text.toString().startsWith("mi_")) {
-                        session.setText("session_${System.currentTimeMillis()}")
+                    1 -> {
+                        descView.text = miDesc
+                        if (!session.text.toString().startsWith("mi_")) {
+                            session.setText("mi_${System.currentTimeMillis()}")
+                        }
+                    }
+                    else -> {
+                        descView.text = ssvepDesc
+                        if (!session.text.toString().startsWith("session_")) {
+                            session.setText("session_${System.currentTimeMillis()}")
+                        }
                     }
                 }
             }
@@ -348,14 +361,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("个人信号采集")
             .setView(container)
             .setPositiveButton("开始") { _, _ ->
-                val selectedMi = paradigmSpinner.selectedItemPosition == 0
+                val selectedPos = paradigmSpinner.selectedItemPosition
                 val userId = user.text.toString().trim()
                 val sessionId = session.text.toString().trim()
-                if (selectedMi) {
-                    runCatching { startMiCapture(userId, sessionId) }
+                when (selectedPos) {
+                    0 -> runCatching { startMiCapture(userId, sessionId, meTeachesMiPilot = true) }
                         .onFailure { message("无法开始", it.message ?: "初始化失败") }
-                } else {
-                    runCatching { startCapture(userId, sessionId) }
+                    1 -> runCatching { startMiCapture(userId, sessionId, meTeachesMiPilot = false) }
+                        .onFailure { message("无法开始", it.message ?: "初始化失败") }
+                    else -> runCatching { startCapture(userId, sessionId) }
                         .onFailure { message("无法开始", it.message ?: "初始化失败") }
                 }
             }.setNegativeButton("取消", null).show()
@@ -415,15 +429,27 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startMiCapture(userId: String, sessionId: String) {
+    private fun startMiCapture(userId: String, sessionId: String, meTeachesMiPilot: Boolean = false) {
         check(!isCapturing && !finalizing) { "已有采集正在运行或保存" }
-        val plan = MiPlanFactory.create(System.currentTimeMillis())
-        val recorder = MiSessionRecorder(this, userId, sessionId, plan.seed, settings.profile)
+        MiCalibrationSpec.incompatibilityReason(settings.profile)?.let { reason ->
+            error("$reason\n请先在右上角菜单 ->「选择采集设备档案」中切换为「NSW2BA0032 Recorder 1000 Hz（32+1 全通道）」。")
+        }
+        val plan = if (meTeachesMiPilot) {
+            MiPlanFactory.createMeTeachesMiPilot(System.currentTimeMillis())
+        } else {
+            MiPlanFactory.create(System.currentTimeMillis())
+        }
+        val recorder = MiSessionRecorder(
+            this, userId, sessionId, plan.seed, settings.profile, protocolMode = plan.protocolMode,
+        )
         val capture = MiCaptureRuntime(plan, recorder)
         val runner = MiExperimentRunner(handler, plan, object : MiExperimentListener {
             override fun onBlockStarted(block: MiBlock) {
                 guardMiRecording(capture) {
-                    recordMiMarker(capture, MiCalibrationSpec.EventCodes.BLOCK_START, "BLOCK_START", block.blockId, 0, null)
+                    recordMiMarker(
+                        capture, MiCalibrationSpec.EventCodes.BLOCK_START, "BLOCK_START",
+                        block.blockId, 0, null, stageName = block.stageName, modality = block.modality,
+                    )
                 }
             }
 
@@ -446,24 +472,36 @@ class MainActivity : Activity() {
                     guardMiRecording(capture) {
                         capture.recorder.appendTrial(trial, 0L, 0L, 0L, true, "正常完成")
                         capture.recordedTrials += key
-                        if (!trial.practice) capture.completedTrials++
+                        if (!trial.practice && trial.modality != MiTaskModality.REST) capture.completedTrials++
                     }
                 }
             }
 
             override fun onBlockFinished(block: MiBlock, hasNextBlock: Boolean) {
                 guardMiRecording(capture) {
-                    recordMiMarker(capture, MiCalibrationSpec.EventCodes.BLOCK_END, "BLOCK_END", block.blockId, 0, null)
+                    recordMiMarker(
+                        capture, MiCalibrationSpec.EventCodes.BLOCK_END, "BLOCK_END",
+                        block.blockId, 0, null, stageName = block.stageName, modality = block.modality,
+                    )
                     if (hasNextBlock) {
+                        val nextBlock = capture.runner.nextBlockPreview()
+                        val nextPrompt = when (nextBlock?.stageName) {
+                            "CAL_MI" -> "静息基线完成！\n\n下一步【CAL_MI · 8 次裸 MI】：请保持双手空手平放放松、绝对不要用力，按箭头做动觉想象握拳。\n准备好后点击继续。"
+                            "CAL_ME" -> "8 次裸 MI 完成！\n\n下一步【CAL_ME · 12 次真实握拳 ME】：请双手拿起软海绵球，按箭头真实用力握拳（勿咬牙耸肩）。\n拿好海绵球后点击继续。"
+                            "MI_BLOCK_1" -> "12 次真实握拳 ME 完成！\n\n请【立刻拿走海绵球】，双手完全放松平放桌面，休息 1 分钟。\n下一步进入【MI_BLOCK_1 · 20 次纯想象】，准备好后点击继续。"
+                            "MI_BLOCK_2" -> "第 1 组 20 次纯想象完成！\n\n请闭目放松休息 1–2 分钟，保持双手空手放松，准备好后进入最后一组【MI_BLOCK_2 · 20 次纯想象】。"
+                            else -> if (block.practice) {
+                                "练习完成！接下来进入正式采集。\n请放松休息，准备好后点击“开始正式采集”。"
+                            } else {
+                                "第 ${block.blockId} 组已完成！\n请闭目或远眺放松休息 1-2 分钟，准备好后点击“继续下一组”。"
+                            }
+                        }
                         runOnUiThread {
                             AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Block ${block.blockId} 完成")
-                                .setMessage(
-                                    if (block.practice) "练习完成！接下来进入正式采集。\n请放松休息，准备好后点击“开始正式采集”。"
-                                    else "第 ${block.blockId} 组已完成！\n请闭目或远眺放松休息 1-2 分钟，准备好后点击“继续下一组”。"
-                                )
+                                .setTitle("第 ${block.blockId} 组 (${block.stageName}) 完成")
+                                .setMessage(nextPrompt)
                                 .setCancelable(false)
-                                .setPositiveButton(if (block.practice) "开始正式采集" else "继续下一组") { _, _ ->
+                                .setPositiveButton(if (block.practice) "开始正式采集" else "继续下一阶段") { _, _ ->
                                     capture.runner.continueNextBlock()
                                 }
                                 .setNegativeButton("提前结束") { _, _ ->
@@ -569,6 +607,7 @@ class MainActivity : Activity() {
             MiMarker(
                 trial.blockId, trial.trialId, event.eventCode, event.eventType, trial.condition,
                 event.frameTimeNanos, System.currentTimeMillis(), estimate,
+                stageName = trial.stageName, modality = trial.modality,
             )
         )
         val timing = dashboard.stimulusTimingStatus()
@@ -576,11 +615,11 @@ class MainActivity : Activity() {
             trial.blockId, trial.trialId, event.eventType, event.frameTimeNanos, timing,
         )
         when (event.eventType) {
-            "ACTIVE_ONSET" -> {
+            "ACTIVE_ONSET", "RESTING_START" -> {
                 capture.onsetSequence = estimate.estimatedSequence
                 capture.onsetFrameNanos = event.frameTimeNanos
             }
-            "ACTIVE_OFFSET" -> {
+            "ACTIVE_OFFSET", "RESTING_END" -> {
                 val onsetTime = capture.onsetFrameNanos
                 val elapsed = if (onsetTime == null) 0L
                     else (event.frameTimeNanos - onsetTime).coerceAtLeast(0L) / 1_000_000L
@@ -589,7 +628,7 @@ class MainActivity : Activity() {
                     elapsed, true, "正常",
                 )
                 capture.recordedTrials += (trial.blockId to trial.trialId)
-                if (!trial.practice) capture.completedTrials++
+                if (!trial.practice && trial.modality != MiTaskModality.REST) capture.completedTrials++
             }
         }
     }
@@ -597,12 +636,15 @@ class MainActivity : Activity() {
     private fun recordMiMarker(
         capture: MiCaptureRuntime, code: Int, type: String, blockId: Int, trialId: Int,
         condition: MiCondition?,
+        stageName: String = "MI",
+        modality: MiTaskModality = MiTaskModality.MI,
     ) {
         val now = System.nanoTime()
         capture.recorder.appendMarker(
             MiMarker(
                 blockId, trialId, code, type, condition, now, System.currentTimeMillis(),
                 liveSource.estimateSequenceAt(now),
+                stageName = stageName, modality = modality,
             )
         )
     }

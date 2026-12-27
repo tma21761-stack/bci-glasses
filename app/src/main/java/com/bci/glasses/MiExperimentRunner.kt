@@ -3,7 +3,7 @@ package com.bci.glasses
 import android.os.Handler
 
 /**
- * 运动想象实验事件监听接口。
+ * 运动想象 / ME 教 MI 实验事件监听接口。
  */
 interface MiExperimentListener {
     fun onBlockStarted(block: MiBlock)
@@ -13,8 +13,9 @@ interface MiExperimentListener {
 }
 
 /**
- * 运动想象实验运行调度器：精确控制 4 阶段时序调度
- * PREPARE (2.0s) -> CUE (1.25s) -> ACTIVE (3.75s) -> REST (2.0s)。
+ * 运动想象与 ME 教 MI 实验运行调度器：
+ * - MI / ME 试次：PREPARE (2.0s) -> CUE (1.25s) -> ACTIVE (3.75s) -> REST (2.0s)
+ * - RESTING 静息区块：ACTIVE (60.0s 闭眼静息) -> REST (2.0s)
  */
 class MiExperimentRunner(
     private val handler: Handler,
@@ -49,6 +50,8 @@ class MiExperimentRunner(
 
     fun isRunning(): Boolean = running
 
+    fun nextBlockPreview(): MiBlock? = allBlocks.getOrNull(blockIndex + 1)
+
     private fun startCurrentBlock() {
         if (!running || blockIndex !in allBlocks.indices) return
         trialIndex = 0
@@ -69,6 +72,17 @@ class MiExperimentRunner(
         val trial = block.trials[trialIndex]
         val totalTrials = block.trials.size
 
+        if (trial.modality == MiTaskModality.REST) {
+            // 60 秒闭眼静息基线
+            listener.onVisualState(
+                visual(trial, MiVisualPhase.ACTIVE, totalTrials),
+                eventType = "RESTING_START",
+                eventCode = MiCalibrationSpec.EventCodes.RESTING_START,
+            )
+            post(trial.activeDurationMillis) { leaveResting(trial, totalTrials) }
+            return
+        }
+
         // 阶段 1：PREPARE (2.0s) - 注视中心十字
         listener.onVisualState(
             visual(trial, MiVisualPhase.PREPARE, totalTrials),
@@ -78,26 +92,41 @@ class MiExperimentRunner(
         post(MiCalibrationSpec.PREPARE_MILLIS) { enterCue(trial, totalTrials) }
     }
 
+    private fun leaveResting(trial: MiTrial, totalTrials: Int) {
+        if (!running) return
+        listener.onVisualState(
+            visual(trial, MiVisualPhase.REST, totalTrials),
+            eventType = "RESTING_END",
+            eventCode = MiCalibrationSpec.EventCodes.RESTING_END,
+        )
+        post(MiCalibrationSpec.REST_MILLIS) {
+            if (!running) return@post
+            listener.onTrialEnded(trial)
+            trialIndex += 1
+            startCurrentTrial()
+        }
+    }
+
     private fun enterCue(trial: MiTrial, totalTrials: Int) {
         if (!running) return
         // 阶段 2：CUE (1.25s) - 左右箭头提示
         listener.onVisualState(
             visual(trial, MiVisualPhase.CUE, totalTrials),
             eventType = "CUE_ONSET",
-            eventCode = trial.condition.cueCode,
+            eventCode = trial.condition.cueCodeFor(trial.modality),
         )
         post(MiCalibrationSpec.CUE_MILLIS) { enterActive(trial, totalTrials) }
     }
 
     private fun enterActive(trial: MiTrial, totalTrials: Int) {
         if (!running) return
-        // 阶段 3：ACTIVE (3.75s) - 保持运动想象
+        // 阶段 3：ACTIVE (3.75s) - 保持运动想象或真实握拳
         listener.onVisualState(
             visual(trial, MiVisualPhase.ACTIVE, totalTrials),
             eventType = "ACTIVE_ONSET",
-            eventCode = trial.condition.activeCode,
+            eventCode = trial.condition.activeCodeFor(trial.modality),
         )
-        post(MiCalibrationSpec.ACTIVE_MILLIS) { leaveActive(trial, totalTrials) }
+        post(trial.activeDurationMillis) { leaveActive(trial, totalTrials) }
     }
 
     private fun leaveActive(trial: MiTrial, totalTrials: Int) {
@@ -106,7 +135,7 @@ class MiExperimentRunner(
         listener.onVisualState(
             visual(trial, MiVisualPhase.REST, totalTrials),
             eventType = "ACTIVE_OFFSET",
-            eventCode = trial.condition.offsetCode,
+            eventCode = trial.condition.offsetCodeFor(trial.modality),
         )
         post(MiCalibrationSpec.REST_MILLIS) {
             if (!running) return@post
@@ -131,6 +160,9 @@ class MiExperimentRunner(
         condition = trial.condition,
         phase = phase,
         practice = trial.practice,
+        modality = trial.modality,
+        stageName = trial.stageName,
+        activeDurationMillis = trial.activeDurationMillis,
     )
 
     private fun post(delayMillis: Long, action: () -> Unit) {

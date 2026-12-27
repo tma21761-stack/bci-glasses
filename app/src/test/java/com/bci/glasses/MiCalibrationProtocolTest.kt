@@ -105,4 +105,41 @@ class MiCalibrationProtocolTest {
             dir.delete()
         }
     }
+
+    @Test
+    fun meTeachesMiPilotPlanHasFiveBalancedStagesAndDistinctCodes() {
+        val plan = MiPlanFactory.createMeTeachesMiPilot(seed = 20261227L)
+        assertEquals("ME_TEACHES_MI_PILOT_1P", plan.protocolMode)
+        assertNull(plan.practiceBlock)
+        assertEquals(5, plan.formalBlocks.size)
+        assertEquals(60, plan.totalFormalTrials)
+
+        assertEquals(
+            listOf("RESTING", "CAL_MI", "CAL_ME", "MI_BLOCK_1", "MI_BLOCK_2"),
+            plan.formalBlocks.map { it.stageName },
+        )
+        assertEquals(
+            listOf(MiTaskModality.REST, MiTaskModality.MI, MiTaskModality.ME, MiTaskModality.MI, MiTaskModality.MI),
+            plan.formalBlocks.map { it.modality },
+        )
+        assertEquals(listOf(1, 8, 12, 20, 20), plan.formalBlocks.map { it.trials.size })
+        assertEquals(60_000L, plan.formalBlocks[0].trials[0].activeDurationMillis)
+
+        // All motor blocks must be 1:1 balanced left/right
+        for (block in plan.formalBlocks.drop(1)) {
+            val left = block.trials.count { it.condition == MiCondition.LEFT_HAND }
+            val right = block.trials.count { it.condition == MiCondition.RIGHT_HAND }
+            assertEquals(block.trials.size / 2, left)
+            assertEquals(block.trials.size / 2, right)
+        }
+
+        // ME codes must be strictly separated from MI codes
+        assertEquals(771, MiCondition.LEFT_HAND.cueCodeFor(MiTaskModality.ME))
+        assertEquals(772, MiCondition.RIGHT_HAND.cueCodeFor(MiTaskModality.ME))
+        assertEquals(111, MiCondition.LEFT_HAND.activeCodeFor(MiTaskModality.ME))
+        assertEquals(112, MiCondition.RIGHT_HAND.activeCodeFor(MiTaskModality.ME))
+        assertEquals(211, MiCondition.LEFT_HAND.offsetCodeFor(MiTaskModality.ME))
+        assertEquals(11, MiCalibrationSpec.SENSORIMOTOR_MODEL_SLOTS.size)
+        assertEquals(11, MiCalibrationSpec.SENSORIMOTOR_CHANNEL_NAMES.size)
+    }
 }

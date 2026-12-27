@@ -15,6 +15,7 @@
 | `make_pseudo_dataset.py` | 旧 BDF + 旧 App 日志 → pseudo-label CSV（不是 ground truth） |
 | `replay_bdf_to_recorder.py` | 把 BDF 回放成 App 可接收的 8+1 / 32+1 实时 TCP 流（给 Recorder/DataService 联调用） |
 | `replay_synthetic_multifreq.py` | 合成 4 频 SSVEP 流，用于测试/演示 |
+| `analyze_bci_glasses_pilot.py` | ME 教 MI 预实验导出 ZIP 的本地质检（需要 numpy + scipy） |
 
 ## 1. 时间戳对齐
 

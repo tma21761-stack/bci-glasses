@@ -1,9 +1,11 @@
 # BCI Glasses — SSVEP 4 目标 + 2D 机械臂原型
 
-Android 研究原型（`com.bci.glasses.prototype`，版本 `0.11.0-prototype`）。
+Android 研究原型（`com.bci.glasses.prototype`，版本 `0.12.0-prototype`）。
 
 当前主线：**4 目标 SSVEP（8.6 / 10 / 12 / 15 Hz）→ 机械臂场景抓取/搬运**。  
 也可以不接任何硬件，直接用 **演示模式**（App 内合成脑电）看完整流程。
+
+v0.12.0 新增（向后兼容）：**ME 教 MI 1 人预实验**（静息 60 s + 8 MI + 12 ME + 40 MI，需要 32+1 全通道档案），入口在「脑电采集模式」的范式下拉框，说明见 [docs/ME_TEACHES_MI_PILOT.md](docs/ME_TEACHES_MI_PILOT.md)。
 
 > 真实采集仍是实验原型：目前**只有 CCA** 正式可用，FBCCA / MSI / TRCA 未通过真实数据验证，已从界面隐藏。真实准确率尚未采集，详见 [算法状态](#算法状态)。
 
@@ -67,7 +69,7 @@ Neuracle 放大器 → Recorder（32 通道 BDF，1000 Hz）
 
 ---
 
-## 2. 当前功能（v0.11.0-prototype）
+## 2. 当前功能（v0.12.0-prototype）
 
 - **4 目标 SSVEP**：8.6 / 10 / 12 / 15 Hz；CCA 1.0 s 窗，3 次谐波，EMA 0.5/0.5，动态停止 2–4 窗；默认阈值 0.32、余量 0.05；
 - **提示测试**：20 次注视 + 10 次对照（随机顺序）；准备 1 s → 注视最多 4 s → 反馈 0.8 s；自动记录 `target_onset` / `control_onset`，自动统计准确率 / 误触 / 响应时间；
@@ -84,6 +86,7 @@ Neuracle 放大器 → Recorder（32 通道 BDF，1000 Hz）
 - **会话元数据**：JSONL / trigger CSV / 汇总 JSON 都带 `participant=self`、`session_id`、`app_version`；`SESSION_START` 带布局、baseline p95、demo；
 - **一键导出**：设置 → 导出数据，把本次 trigger、日志、汇总打成 `export_<session>.zip`；BDF 需从 Recorder 目录单独取；
 - **离线工具**：时间戳对齐、离线基准（CCA/FBCCA/模板 LOO/融合 + 对照误触 + HTML 报告）、旧数据伪标签工具，见 `tools/offline/README.md`。
+- **ME 教 MI 预实验（v0.12.0）**：静息 60 s + 8 MI + 12 ME + 40 MI；ME/MI/REST 配色与事件码严格区分；32+1 档案校验；导出 ZIP 含 `stage_name` / `task_modality`；本地质检脚本 `tools/offline/analyze_bci_glasses_pilot.py`（见 `docs/ME_TEACHES_MI_PILOT.md`）。
 
 保留的旧原型入口（首页）：单目标 SSVEP 10 Hz 触发、眼动控制原型、脑电采集模式；当前 SSVEP 主线是多目标入口。
 
@@ -124,7 +127,7 @@ stimulus-app/            独立刺激演示模块
 gradle/wrapper/          Gradle wrapper
 scripts/                 构建/采集辅助 PowerShell 脚本
 tools/offline/           离线分析脚本（对齐、基准、伪标签、回放）
-docs/                    开发环境、算法/协议、个人化约定
+docs/                    开发环境、算法/协议、个人化约定、ME 教 MI 预实验说明
 .github/workflows/       GitHub Actions 构建 APK
 ```
 

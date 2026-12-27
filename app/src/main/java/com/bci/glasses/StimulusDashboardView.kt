@@ -187,58 +187,89 @@ class StimulusDashboardView(
         val remainingMillis = when (state.phase) {
             MiVisualPhase.PREPARE -> MiCalibrationSpec.PREPARE_MILLIS
             MiVisualPhase.CUE -> MiCalibrationSpec.CUE_MILLIS
-            MiVisualPhase.ACTIVE -> MiCalibrationSpec.ACTIVE_MILLIS
+            MiVisualPhase.ACTIVE -> state.activeDurationMillis
             MiVisualPhase.REST -> MiCalibrationSpec.REST_MILLIS
         }
         val remainingSec = ((remainingMillis - elapsed / 1_000_000L).coerceAtLeast(0L) + 999) / 1000
 
-        // 绘制目标边框背景
-        fillPaint.color = Color.rgb(20, 28, 30)
+        // 按任务模态区分配色（REST 蓝灰 / ME 暖橙红 / MI 青绿），彻底杜绝动作与想象混淆
+        val isRest = state.modality == MiTaskModality.REST
+        val isMe = state.modality == MiTaskModality.ME
+        fillPaint.color = when {
+            isRest -> Color.rgb(18, 28, 42)
+            isMe -> Color.rgb(42, 24, 18)
+            else -> Color.rgb(18, 30, 32)
+        }
         canvas.drawRoundRect(target, dp(12f), dp(12f), fillPaint)
 
-        // 顶部标题
-        val blockText = if (state.practice) "练习" else "第 ${state.blockId} 组"
-        val topTitle = when (state.phase) {
-            MiVisualPhase.PREPARE -> "注视十字 · 准备"
-            MiVisualPhase.CUE -> "提示 · ${state.condition.displayName}"
-            MiVisualPhase.ACTIVE -> "保持想象 · ${state.condition.shortName}"
-            MiVisualPhase.REST -> "休息放松"
+        val blockText = if (state.practice) "练习" else "第 ${state.blockId} 组 · ${state.stageName}"
+        val topTitle = when {
+            isRest && state.phase == MiVisualPhase.ACTIVE -> "静息基线 · 闭眼放松"
+            isRest -> "静息基线结束"
+            state.phase == MiVisualPhase.PREPARE -> if (isMe) "【真实握拳 ME】注视十字 · 准备" else "【纯想象 MI】注视十字 · 准备"
+            state.phase == MiVisualPhase.CUE -> if (isMe) "【真实动作 ME】${state.condition.shortName} 握紧海绵球" else "【纯想象 MI】${state.condition.shortName} 动觉想象"
+            state.phase == MiVisualPhase.ACTIVE -> if (isMe) "【真实握拳中 ME】保持 ${state.condition.shortName} 用力" else "【纯想象中 MI】双手不动 · ${state.condition.shortName}"
+            else -> "休息放松"
         }
-        drawFitted(canvas, topTitle, width / 2f, dp(48f), width - dp(40f), sp(22f), Color.WHITE)
+        val titleColor = when {
+            isRest -> Color.rgb(160, 210, 255)
+            isMe -> Color.rgb(255, 190, 120)
+            else -> Color.WHITE
+        }
+        drawFitted(canvas, topTitle, width / 2f, dp(48f), width - dp(40f), sp(21f), titleColor)
 
         // 中央图形绘制
-        when (state.phase) {
-            MiVisualPhase.PREPARE -> {
-                // 白色注视大十字
-                drawCross(canvas, centerX, centerY, dp(72f), dp(6f), Color.rgb(240, 245, 245))
-                drawFitted(canvas, "注视中心十字，避免眨眼", centerX, centerY + dp(68f), target.width() - dp(24f), sp(15f), Color.rgb(180, 200, 200))
+        if (isRest) {
+            if (state.phase == MiVisualPhase.ACTIVE) {
+                drawFitted(canvas, "${remainingSec} s", centerX, centerY + dp(12f), target.width() - dp(24f), sp(56f), Color.rgb(130, 200, 255))
+                drawFitted(canvas, "请闭眼全身放松，不要咬牙，保持静止", centerX, centerY + dp(72f), target.width() - dp(24f), sp(16f), Color.rgb(185, 210, 230))
+            } else {
+                drawFitted(canvas, "静息完成，请睁眼准备下一阶段", centerX, centerY, target.width() - dp(24f), sp(20f), Color.rgb(160, 215, 200))
             }
-            MiVisualPhase.CUE -> {
-                // 醒目金色箭头提示
-                val isLeft = state.condition == MiCondition.LEFT_HAND
-                drawArrow(canvas, centerX, centerY, dp(96f), pointingLeft = isLeft, color = Color.rgb(255, 200, 40))
-                drawFitted(canvas, "准备想象 ${state.condition.shortName} 握拳", centerX, centerY + dp(76f), target.width() - dp(24f), sp(17f), Color.rgb(255, 220, 80))
-            }
-            MiVisualPhase.ACTIVE -> {
-                // 激活状态：高亮青色/绿色箭头发光脉冲
-                val isLeft = state.condition == MiCondition.LEFT_HAND
-                val pulse = (kotlin.math.sin(elapsed / 1_000_000_000.0 * 6.0) * 0.15 + 0.85).toFloat()
-                drawArrow(canvas, centerX, centerY, dp(96f) * pulse, pointingLeft = isLeft, color = Color.rgb(60, 230, 160))
-                drawFitted(canvas, "持续想象 ${state.condition.shortName} 运动...", centerX, centerY + dp(76f), target.width() - dp(24f), sp(17f), Color.rgb(90, 245, 180))
-            }
-            MiVisualPhase.REST -> {
-                // 休息
-                drawFitted(canvas, "休息放松，可轻微眨眼", centerX, centerY, target.width() - dp(24f), sp(20f), Color.rgb(130, 160, 160))
+        } else {
+            when (state.phase) {
+                MiVisualPhase.PREPARE -> {
+                    drawCross(canvas, centerX, centerY, dp(72f), dp(6f), Color.rgb(240, 245, 245))
+                    val prepHint = if (isMe) "双手轻握海绵球 · 注视中心十字" else "双手空手放松 · 注视中心十字"
+                    drawFitted(canvas, prepHint, centerX, centerY + dp(68f), target.width() - dp(24f), sp(15f), Color.rgb(180, 200, 200))
+                }
+                MiVisualPhase.CUE -> {
+                    val isLeft = state.condition == MiCondition.LEFT_HAND
+                    val cueColor = if (isMe) Color.rgb(255, 145, 50) else Color.rgb(255, 205, 45)
+                    drawArrow(canvas, centerX, centerY, dp(96f), pointingLeft = isLeft, color = cueColor)
+                    val cueHint = if (isMe) "准备【真实握紧】${state.condition.shortName}海绵球" else "准备【纯想象】${state.condition.shortName}握拳（手勿动）"
+                    drawFitted(canvas, cueHint, centerX, centerY + dp(76f), target.width() - dp(24f), sp(17f), cueColor)
+                }
+                MiVisualPhase.ACTIVE -> {
+                    val isLeft = state.condition == MiCondition.LEFT_HAND
+                    val pulse = (kotlin.math.sin(elapsed / 1_000_000_000.0 * 6.0) * 0.15 + 0.85).toFloat()
+                    val activeColor = if (isMe) Color.rgb(255, 105, 65) else Color.rgb(60, 230, 160)
+                    drawArrow(canvas, centerX, centerY, dp(96f) * pulse, pointingLeft = isLeft, color = activeColor)
+                    val activeHint = if (isMe) "持续【真实用力握拳】：${state.condition.shortName}..." else "持续【动觉想象握拳】：${state.condition.shortName}（手完全放松）..."
+                    drawFitted(canvas, activeHint, centerX, centerY + dp(76f), target.width() - dp(24f), sp(17f), activeColor)
+                }
+                MiVisualPhase.REST -> {
+                    drawFitted(canvas, "休息放松，可轻微眨眼", centerX, centerY, target.width() - dp(24f), sp(20f), Color.rgb(130, 160, 160))
+                }
             }
         }
 
         // 底部试次与倒计时进度
-        val trialText = "试次 ${state.trialId} / ${state.totalTrialsInBlock} ($blockText)  ·  ${remainingSec} s"
+        val trialText = if (isRest) {
+            "静息基线 ($blockText)  ·  ${remainingSec} s"
+        } else {
+            "试次 ${state.trialId} / ${state.totalTrialsInBlock} ($blockText)  ·  ${remainingSec} s"
+        }
         drawFitted(canvas, trialText, width / 2f, height - dp(120f), width - dp(36f), sp(16f), Color.WHITE)
         drawFitted(canvas, sourceStatus, width / 2f, height - dp(94f), width - dp(36f), sp(11f), Color.rgb(152, 208, 180))
+        val footerHint = when {
+            isRest -> "60s 静息基线 · 用于 SMR 与噪底评估"
+            isMe -> "真实运动执行 ME · 握海绵球保持发力"
+            else -> "左右手运动想象 MI · 动觉想象不发力"
+        }
         drawFitted(
             canvas,
-            "左右手运动想象 · 专注体验",
+            footerHint,
             width / 2f, height - dp(72f), width - dp(24f), sp(10f), Color.rgb(166, 179, 177),
         )
     }
