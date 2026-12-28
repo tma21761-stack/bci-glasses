@@ -86,7 +86,19 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     private var sceneEnabled = true
     private var armIndex = -1
     private var armStartNanos = 0L
-    private var layoutMode = 1 // 0 = 2×2，1 = 环形围绕机械臂，2 = 自由布局
+    private var layoutMode = 3 // 0 = 2×2，1 = 环形，3 = 3D 第一视角（上下左右）
+    private val directionNames = arrayOf("上", "下", "左", "右")
+    // 3D 第一视角：四个闪块固定在世界坐标的 上/下/左/右；机械臂也固定在场景中，视角转动时两者相对位置不变
+    private val blockWorld = arrayOf(
+        floatArrayOf(0f, 0.68f, 2.85f),     // 上：8.6 Hz
+        floatArrayOf(0f, -0.40f, 2.85f),    // 下：10 Hz
+        floatArrayOf(-1.48f, 0.02f, 2.85f), // 左：12 Hz
+        floatArrayOf(1.48f, 0.02f, 2.85f),  // 右：15 Hz
+    )
+    private var viewYaw = 0f
+    private var viewPitch = 0f
+    private var targetYaw = 0f
+    private var targetPitch = 0f
     private var viewWidth = 0
     private var viewHeight = 0
     private var freeLayout = false
@@ -125,22 +137,33 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         invalidate()
     }
 
-    /** 机械臂伸向第 index 个目标（抓取动画）。 */
+    /** 机械臂伸向第 index 个目标（抓取动画）；3D 第一视角下改为“视线转向该方向”，机械臂与闪块保持固定相对位置。 */
     fun moveArmTo(index: Int) {
         if (index !in 0 until minOf(targets.size, rects.size)) return
         armIndex = index
         armStartNanos = System.nanoTime()
+        if (layoutMode == 3 && !freeLayout) {
+            val p = blockWorld[index % blockWorld.size]
+            targetYaw = kotlin.math.atan2(p[0].toDouble(), p[2].toDouble()).toFloat() * 0.62f
+            targetPitch = kotlin.math.atan2(
+                p[1].toDouble(),
+                kotlin.math.sqrt(p[0] * p[0] + p[2] * p[2]).toDouble(),
+            ).toFloat() * 0.65f
+        }
         invalidate()
     }
 
     fun resetArm() {
         armIndex = -1
+        armStartNanos = System.nanoTime()
+        targetYaw = 0f
+        targetPitch = 0f
         invalidate()
     }
 
-    /** 0 = 2×2，1 = 环形围绕机械臂。 */
+    /** 0 = 2×2，1 = 环形围绕机械臂，3 = 3D 第一视角（上下左右）。 */
     fun setSceneLayout(mode: Int) {
-        layoutMode = mode.coerceIn(0, 1)
+        layoutMode = if (mode == 3) 3 else mode.coerceIn(0, 1)
         if (freeLayout) {
             freeLayout = false
             loadFreeCenters()
@@ -365,6 +388,8 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
                 val y = freeCenters[i][1] * h
                 rects[i].set(x - blockW / 2f, y - blockH / 2f, x + blockW / 2f, y + blockH / 2f)
             }
+        } else if (layoutMode == 3) {
+            update3DLayout(w.toFloat(), h.toFloat())
         } else if (layoutMode == 1) {
             // 环形围绕中央机械臂
             val blockW = w * 0.16f
@@ -404,11 +429,21 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         val w = width.toFloat()
         val h = height.toFloat()
 
-        drawBackground(canvas, w, h)
+        if (!freeLayout && layoutMode == 3) {
+            update3DView(w, h)
+            drawBackground3D(canvas, w, h)
+        } else {
+            drawBackground(canvas, w, h)
+        }
         drawFitted(canvas, "SSVEP 机械臂交互", w / 2f, h * 0.055f, w - dp(60f), sp(22f), Color.WHITE)
+        val subtitle = if (!freeLayout && layoutMode == 3) {
+            "3D 第一视角 · 上/下/左/右对应 4 个闪块 · 算法 $algorithmLabel"
+        } else {
+            "4 个频率 · 屏幕 ${if (refreshRateHz > 0) "%.0f Hz".format(refreshRateHz) else "?"} · 算法 $algorithmLabel"
+        }
         drawFitted(
             canvas,
-            "4 个频率 · 屏幕 ${if (refreshRateHz > 0) "%.0f Hz".format(refreshRateHz) else "?"} · 算法 $algorithmLabel",
+            subtitle,
             w / 2f, h * 0.098f, w - dp(60f), sp(12f), Color.rgb(150, 200, 190),
         )
         // 模式横幅（左上角）
@@ -443,7 +478,7 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         val previewing = state == STATE_ARMED && previewTop >= 0 && previewSmoothed > 0.01
 
         if (sceneEnabled && !calibrationMode && !controlMode) {
-            drawRobotArm(canvas, w, h, now)
+            if (!freeLayout && layoutMode == 3) drawRobotArm3D(canvas, w, h) else drawRobotArm(canvas, w, h, now)
         }
 
         for (i in 0 until minOf(targets.size, rects.size)) {
@@ -501,12 +536,13 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
                 previewing && i == previewTop && previewSmoothed > 0.35 -> Color.rgb(120, 255, 170)
                 else -> withAlpha(Color.rgb(210, 225, 220), alpha)
             }
+            val dirPrefix = if (!freeLayout && layoutMode == 3) directionNames[i % directionNames.size] + " · " else ""
             val labelText = when {
-                selected -> "已选择 ${targets[i].label}"
-                calibrationMode && i == calibrationTarget -> "校准：${targets[i].label}"
-                testMode && i == testTarget -> "目标：${targets[i].label}"
-                previewing && i == previewTop && previewSmoothed > 0.35 -> "领先 ${targets[i].label}"
-                else -> targets[i].label
+                selected -> "已选择 $dirPrefix${targets[i].label}"
+                calibrationMode && i == calibrationTarget -> "校准：$dirPrefix${targets[i].label}"
+                testMode && i == testTarget -> "目标：$dirPrefix${targets[i].label}"
+                previewing && i == previewTop && previewSmoothed > 0.35 -> "领先 $dirPrefix${targets[i].label}"
+                else -> "$dirPrefix${targets[i].label}"
             }
             drawFitted(
                 canvas, labelText, rect.centerX(), rect.top - dp(10f), rect.width(), sp(14f), labelColor,
@@ -584,7 +620,9 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         val hint = when (state) {
             STATE_SELECTED -> "已选择 ${targets.getOrNull(selectedIndex)?.label ?: ""} · 其他闪块已隐藏（3 s 后恢复）"
             STATE_WAIT_REARM -> "闪块已恢复：请先移开视线，待评分回落后重新就绪"
-            else -> if (freeLayout) {
+            else -> if (layoutMode == 3 && !freeLayout) {
+                "注视 上/下/左/右 闪块 → 第一视角转向该方向"
+            } else if (freeLayout) {
                 "拖动闪块调整位置 · 点开始实验后机械臂抓取"
             } else {
                 "注视一个闪块 → 机械臂抓取它，其他闪块消失"
@@ -633,6 +671,134 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         canvas.drawOval(w * 0.16f, h * 0.66f, w * 0.84f, h * 1.02f, bgPaint)
         bgPaint.color = Color.argb(45, 90, 130, 190)
         canvas.drawOval(w * 0.22f, h * 0.70f, w * 0.78f, h * 0.98f, bgPaint)
+    }
+
+    // ================= 3D 第一视角（上/下/左/右） =================
+
+    private fun project3D(x: Float, y: Float, z: Float, w: Float, h: Float): FloatArray {
+        val f = minOf(w, h) * 0.92f
+        val cy = kotlin.math.cos(viewYaw)
+        val sy = kotlin.math.sin(viewYaw)
+        val x1 = x * cy - z * sy
+        val z1 = x * sy + z * cy
+        val cp = kotlin.math.cos(viewPitch)
+        val sp = kotlin.math.sin(viewPitch)
+        val y1 = y * cp - z1 * sp
+        val z2 = y * sp + z1 * cp
+        if (z2 < 0.15f) return floatArrayOf(-9999f, -9999f, 0f)
+        return floatArrayOf(
+            w / 2f + f * x1 / z2,
+            h * 0.48f - f * y1 / z2,
+            z2,
+        )
+    }
+
+    private fun update3DView(w: Float, h: Float) {
+        viewYaw += (targetYaw - viewYaw) * 0.18f
+        viewPitch += (targetPitch - viewPitch) * 0.18f
+        update3DLayout(w, h)
+    }
+
+    private fun update3DLayout(w: Float, h: Float) {
+        val f = minOf(w, h) * 0.92f
+        for (i in 0 until 4) {
+            val p = blockWorld[i % blockWorld.size]
+            val q = project3D(p[0], p[1], p[2], w, h)
+            val z = q[2].coerceAtLeast(0.4f)
+            val bw = f * 1.05f / z
+            val bh = f * 0.62f / z
+            rects[i].set(q[0] - bw / 2f, q[1] - bh / 2f, q[0] + bw / 2f, q[1] + bh / 2f)
+        }
+    }
+
+    private fun drawBackground3D(canvas: Canvas, w: Float, h: Float) {
+        val horizon = h * 0.48f
+        bgPaint.shader = LinearGradient(
+            0f, 0f, 0f, horizon,
+            intArrayOf(Color.rgb(8, 14, 34), Color.rgb(20, 32, 62), Color.rgb(46, 58, 82)),
+            floatArrayOf(0f, 0.65f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, horizon, bgPaint)
+        bgPaint.shader = LinearGradient(
+            0f, horizon, 0f, h,
+            intArrayOf(Color.rgb(22, 28, 38), Color.rgb(8, 11, 16), Color.rgb(2, 3, 6)),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, horizon, w, h, bgPaint)
+        bgPaint.shader = null
+        // 星点
+        for (i in 0 until 48) {
+            val x = ((i * 197 + 31) % 997) / 997f * w
+            val y = ((i * 89 + 17) % 991) / 991f * horizon * 0.88f
+            bgPaint.color = Color.argb(30 + (i * 13) % 38, 190, 215, 255)
+            canvas.drawCircle(x, y, dp(1.0f + (i % 3) * 0.5f), bgPaint)
+        }
+        // 地面透视网格（固定在世界坐标，随视角一起转，保持与机械臂/闪块相对位置固定）
+        val floorY = -1.0f
+        strokePaint.strokeWidth = dp(1.0f)
+        strokePaint.color = Color.argb(46, 90, 140, 190)
+        for (gx in -4..4) {
+            val a = project3D(gx.toFloat(), floorY, 1.1f, w, h)
+            val b = project3D(gx.toFloat(), floorY, 8f, w, h)
+            if (a[2] > 0f && b[2] > 0f) canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
+        }
+        for (gz in 1..7) {
+            val a = project3D(-4f, floorY, gz.toFloat(), w, h)
+            val b = project3D(4f, floorY, gz.toFloat(), w, h)
+            if (a[2] > 0f && b[2] > 0f) canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
+        }
+        // 地平线
+        strokePaint.color = Color.argb(110, 120, 170, 210)
+        strokePaint.strokeWidth = dp(1.5f)
+        canvas.drawLine(0f, horizon, w, horizon, strokePaint)
+        // 收纳区地垫（固定在世界坐标）
+        val pad = project3D(1.30f, -0.52f, 2.5f, w, h)
+        if (pad[2] > 0f) {
+            val pr = dp(40f) * (2.2f / pad[2]).coerceIn(0.7f, 1.6f)
+            fillPaint.color = Color.argb(150, 30, 52, 72)
+            canvas.drawOval(pad[0] - pr * 1.5f, pad[1] - pr * 0.55f, pad[0] + pr * 1.5f, pad[1] + pr * 0.55f, fillPaint)
+            strokePaint.color = Color.argb(180, 120, 180, 220)
+            strokePaint.strokeWidth = dp(2f)
+            canvas.drawOval(pad[0] - pr * 1.5f, pad[1] - pr * 0.55f, pad[0] + pr * 1.5f, pad[1] + pr * 0.55f, strokePaint)
+            drawFitted(canvas, "收纳区", pad[0], pad[1] + dp(4f), dp(78f), sp(11f), Color.rgb(190, 220, 240))
+        }
+    }
+
+    /** 第一视角机械臂：固定在世界坐标，不随风块选择单独移动；视角转动时与闪块一起变换。 */
+    private fun drawRobotArm3D(canvas: Canvas, w: Float, h: Float) {
+        val base = project3D(0f, -0.70f, 1.7f, w, h)
+        val elbow = project3D(0.65f, -0.38f, 1.9f, w, h)
+        val wrist = project3D(0.38f, -0.16f, 2.2f, w, h)
+        val tip = project3D(0.32f, 0.08f, 2.5f, w, h)
+        if (base[2] <= 0f || elbow[2] <= 0f || wrist[2] <= 0f) return
+        val bScale = (2.0f / base[2]).coerceIn(0.6f, 1.8f)
+        // 底座
+        fillPaint.color = Color.argb(110, 0, 0, 0)
+        canvas.drawOval(base[0] - dp(44f) * bScale, base[1] - dp(8f) * bScale, base[0] + dp(44f) * bScale, base[1] + dp(18f) * bScale, fillPaint)
+        fillPaint.color = Color.rgb(60, 95, 125)
+        canvas.drawCircle(base[0], base[1], dp(17f) * bScale, fillPaint)
+        fillPaint.color = Color.rgb(25, 38, 50)
+        canvas.drawCircle(base[0], base[1], dp(8f) * bScale, fillPaint)
+        // 连杆
+        strokePaint.color = Color.rgb(120, 180, 225)
+        strokePaint.strokeWidth = dp(10f) * bScale
+        canvas.drawLine(base[0], base[1], elbow[0], elbow[1], strokePaint)
+        strokePaint.color = Color.rgb(90, 150, 200)
+        canvas.drawLine(elbow[0], elbow[1], wrist[0], wrist[1], strokePaint)
+        // 关节
+        fillPaint.color = Color.rgb(185, 215, 238)
+        canvas.drawCircle(elbow[0], elbow[1], dp(8f) * bScale, fillPaint)
+        canvas.drawCircle(wrist[0], wrist[1], dp(7f) * bScale, fillPaint)
+        // 夹爪
+        strokePaint.color = Color.rgb(225, 238, 248)
+        strokePaint.strokeWidth = dp(4.5f) * bScale
+        for (sign in listOf(-1f, 1f)) {
+            val sx = wrist[0] + sign * dp(9f) * bScale
+            val ex = tip[0] + sign * dp(13f) * bScale
+            canvas.drawLine(sx, wrist[1], ex, tip[1], strokePaint)
+        }
     }
 
     /** 2D 机械臂：底座在 4 个目标中央；选中后 伸向目标→夹取→搬到收纳区→返回。 */

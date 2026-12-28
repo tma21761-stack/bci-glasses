@@ -129,7 +129,7 @@ class MultiTargetSsvepActivity : Activity() {
     private var freeButton: Button? = null
     private var settingsButton: Button? = null
     private var freeLayoutActive = false
-    private var sceneLayout = 1 // 0=2×2，1=环形
+    private var sceneLayout = 3 // 0=2×2，1=环形，3=3D 第一视角（上下左右）
     private var baselineActive = false
     private var baselineStartMs = 0L
     private val baselineSamples = mutableListOf<DoubleArray>()
@@ -207,7 +207,7 @@ class MultiTargetSsvepActivity : Activity() {
             targets = targetSpecs.map { MultiTargetSsvepView.Target(it.label, it.hz) }
             setRefreshRate(displayRefreshRate())
             setAlgorithm(algorithm.label)
-            sceneLayout = getSharedPreferences(PREFERENCES, MODE_PRIVATE).getInt("scene_layout", 1)
+            sceneLayout = getSharedPreferences(PREFERENCES, MODE_PRIVATE).getInt("scene_layout", 3)
             setSceneLayout(sceneLayout)
         }
 
@@ -319,7 +319,11 @@ class MultiTargetSsvepActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
-        val layoutText = if (sceneLayout == 1) "环形" else "2×2"
+        val layoutText = when (sceneLayout) {
+            1 -> "环形"
+            3 -> "3D 第一视角（上下左右）"
+            else -> "2×2"
+        }
         val items = arrayOf(
             "算法：${algorithm.label}",
             "场景布局：$layoutText（点击切换）",
@@ -342,7 +346,11 @@ class MultiTargetSsvepActivity : Activity() {
                         0 -> showAlgorithmDialog()
                         1 -> {
                             if (freeLayoutActive) setFreeLayoutActive(false)
-                            sceneLayout = if (sceneLayout == 1) 0 else 1
+                            sceneLayout = when (sceneLayout) {
+                                0 -> 1
+                                1 -> 3
+                                else -> 0
+                            }
                             view.setSceneLayout(sceneLayout)
                             getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
                                 .putInt("scene_layout", sceneLayout).apply()
@@ -697,6 +705,13 @@ class MultiTargetSsvepActivity : Activity() {
         }
     }
 
+    private fun layoutName(): String = when {
+        freeLayoutActive -> "free"
+        sceneLayout == 1 -> "ring"
+        sceneLayout == 3 -> "3d_first_person"
+        else -> "2x2"
+    }
+
     private fun currentModeText(): String = when {
         baselineActive -> "静息基线"
         calibrationActive -> "校准模板"
@@ -732,7 +747,7 @@ class MultiTargetSsvepActivity : Activity() {
             .put("app_version", ExperimentMeta.APP_VERSION)
             .put("exported_at_wall_ms", System.currentTimeMillis())
             .put("threshold", round3(threshold))
-            .put("layout", if (freeLayoutActive) "free" else if (sceneLayout == 1) "ring" else "2x2")
+            .put("layout", layoutName())
             .put("baseline_p95", round3(lastBaselineP95))
             .put("demo", demoActive)
             .put("files", JSONArray().apply { files.forEach { put(it.name) } })
@@ -814,7 +829,7 @@ class MultiTargetSsvepActivity : Activity() {
             JSONObject()
                 .put("algorithm", algorithm.label)
                 .put("threshold", round3(threshold))
-                .put("layout", if (freeLayoutActive) "free" else sceneLayout),
+                .put("layout", layoutName()),
         )
         trigger(TriggerLogger.SESSION_START, "session_start")
         trigger(TriggerLogger.TRIAL_START, "trial_start", trial = 0)
@@ -919,7 +934,7 @@ class MultiTargetSsvepActivity : Activity() {
                 .put("app_version", ExperimentMeta.APP_VERSION)
                 .put("algorithm", algorithm.label)
                 .put("threshold", round3(threshold))
-                .put("layout", if (freeLayoutActive) "free" else if (sceneLayout == 1) "ring" else "2x2")
+                .put("layout", layoutName())
                 .put("baseline_p95", round3(lastBaselineP95))
                 .put("duration_ms", durationMs)
                 .put("trials", trialCount)
@@ -1484,7 +1499,7 @@ class MultiTargetSsvepActivity : Activity() {
             .put("app_version", ExperimentMeta.APP_VERSION)
             .put("algorithm", algorithm.label)
             .put("threshold", round3(threshold))
-            .put("layout", if (freeLayoutActive) "free" else if (sceneLayout == 1) "ring" else "2x2")
+            .put("layout", layoutName())
             .put("baseline_p95", round3(lastBaselineP95))
             .put("gaze_trials", gaze.size)
             .put("hits", hits)
@@ -2063,7 +2078,7 @@ class MultiTargetSsvepActivity : Activity() {
                     .put("hold_ms", HOLD_MS)
                     .put("refractory_ms", REFRACTORY_MS)
                     .put("algorithm", algo.label)
-                    .put("layout", if (freeLayoutActive) "free" else if (sceneLayout == 1) "ring" else "2x2")
+                    .put("layout", layoutName())
                     .put("baseline_p95", round3(lastBaselineP95))
                     .put("demo", demoActive)
                     .put("refresh_rate_hz", displayRefreshRate())

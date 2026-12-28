@@ -7,5 +7,5 @@ package com.bci.glasses
  */
 object ExperimentMeta {
     const val PARTICIPANT_ID = "self"
-    const val APP_VERSION = "0.12.0-prototype"
+    const val APP_VERSION = "0.13.0-prototype"
 }
