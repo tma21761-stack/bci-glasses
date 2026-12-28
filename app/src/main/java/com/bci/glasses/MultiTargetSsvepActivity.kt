@@ -1581,7 +1581,13 @@ class MultiTargetSsvepActivity : Activity() {
         demoCurrentCycle = cycle
         var target = -1
         if (pos in 1_200L..7_999L && demoSelectedCycle != cycle) {
-            target = cycle % targetSpecs.size
+            // 3D 演示：右→右→上→上→左→下，展示“连续往右，再往上”的累加视角
+            val tour = intArrayOf(3, 3, 0, 0, 2, 1)
+            target = if (sceneLayout == 3 && !freeLayoutActive) {
+                tour[cycle % tour.size]
+            } else {
+                cycle % targetSpecs.size
+            }
         }
         if (cycle != lastDemoCycle) {
             lastDemoCycle = cycle
@@ -1912,7 +1918,9 @@ class MultiTargetSsvepActivity : Activity() {
                         trigger(TriggerLogger.ACTION_DONE, "action_done", trial = actionTrial, target = actionTarget)
                         sceneTaskCount++
                         view.setTaskCount(sceneTaskCount)
-                        view.setHintOverride("✓ 已搬运 $actionTarget 到收纳区 · 任务完成 $sceneTaskCount")
+                        if (sceneLayout != 3 || freeLayoutActive) {
+                            view.setHintOverride("✓ 已搬运 $actionTarget 到收纳区 · 任务完成 $sceneTaskCount")
+                        }
                         logEvent(
                             "SCENE_TASK_DONE",
                             JSONObject()

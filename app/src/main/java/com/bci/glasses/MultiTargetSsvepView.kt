@@ -91,10 +91,10 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     private val directionNames = arrayOf("上", "下", "左", "右")
     // 3D 第一视角：四个闪块固定在世界坐标的 上/下/左/右；机械臂也固定在场景中，视角转动时两者相对位置不变
     private val blockWorld = arrayOf(
-        floatArrayOf(0f, 0.68f, 2.85f),     // 上：8.6 Hz
-        floatArrayOf(0f, -0.40f, 2.85f),    // 下：10 Hz
-        floatArrayOf(-1.48f, 0.02f, 2.85f), // 左：12 Hz
-        floatArrayOf(1.48f, 0.02f, 2.85f),  // 右：15 Hz
+        floatArrayOf(0f, 0.58f, 3.7f),     // 上：8.6 Hz
+        floatArrayOf(0f, -0.42f, 3.7f),    // 下：10 Hz
+        floatArrayOf(-1.15f, 0.03f, 3.7f), // 左：12 Hz
+        floatArrayOf(1.15f, 0.03f, 3.7f),  // 右：15 Hz
     )
     private var viewYaw = 0f
     private var viewPitch = 0f
@@ -145,12 +145,13 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         armIndex = index
         armStartNanos = System.nanoTime()
         if (layoutMode == 3 && !freeLayout) {
-            val p = blockWorld[index % blockWorld.size]
-            targetYaw = kotlin.math.atan2(p[0].toDouble(), p[2].toDouble()).toFloat() * 0.62f
-            targetPitch = kotlin.math.atan2(
-                p[1].toDouble(),
-                kotlin.math.sqrt(p[0] * p[0] + p[2] * p[2]).toDouble(),
-            ).toFloat() * 0.65f
+            // 连续视角：每次成功在当前视角基础上累加旋转，而不是跳到“一开始的上下左右”固定方向
+            when (index) {
+                0 -> targetPitch = (targetPitch + 0.12f).coerceAtMost(1.05f) // 往上
+                1 -> targetPitch = (targetPitch - 0.12f).coerceAtLeast(-0.90f) // 往下
+                2 -> targetYaw -= 0.16f // 往左
+                else -> targetYaw += 0.16f // 往右
+            }
         }
         invalidate()
     }
@@ -702,6 +703,12 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         )
     }
 
+    private fun projectHud(x: Float, y: Float, z: Float, w: Float, h: Float): FloatArray {
+        val f = minOf(w, h) * 0.92f
+        if (z < 0.15f) return floatArrayOf(-9999f, -9999f, 0f)
+        return floatArrayOf(w / 2f + f * x / z, h * 0.48f - f * y / z, z)
+    }
+
     private fun update3DView(w: Float, h: Float) {
         viewYaw += (targetYaw - viewYaw) * 0.18f
         viewPitch += (targetPitch - viewPitch) * 0.18f
@@ -709,6 +716,7 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     }
 
     private fun update3DLayout(w: Float, h: Float) {
+        // 闪块固定在世界坐标里，跟着视角一起转动/缩放；不是屏幕 HUD
         val f = minOf(w, h) * 0.92f
         for (i in 0 until 4) {
             val p = blockWorld[i % blockWorld.size]
@@ -720,6 +728,10 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
         }
     }
 
+    /**
+     * 360° 第一视角房间：墙、地板、天花板、灯带、箱子、四个闪块和机械臂都固定在世界坐标。
+     * 视角可以连续累加旋转（一直往右 / 再往上）；闪块和机械臂一起跟着视角转动/移动，不是屏幕 HUD。
+     */
     private fun drawBackground3D(canvas: Canvas, w: Float, h: Float) {
         bgPaint.shader = LinearGradient(
             0f, 0f, 0f, h,
@@ -732,9 +744,7 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
 
         val floorY = -0.95f
         val ceilY = 1.35f
-        val wallX = 3.3f
-        val backZ = 6.6f
-        val nearZ = 0.65f
+        val radius = 6.2f
 
         fun q(x: Float, y: Float, z: Float): FloatArray = project3D(x, y, z, w, h)
         fun poly(pts: List<FloatArray>, color: Int) {
@@ -752,86 +762,100 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
             strokePaint.strokeWidth = width
             canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
         }
-        fun box(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, side: Int, top: Int, edge: Int) {
+        fun circle3D(r: Float, y: Float, color: Int, width: Float, steps: Int = 24) {
+            var prev = q(r * sin(0.0).toFloat(), y, r * cos(0.0).toFloat())
+            for (k in 1..steps) {
+                val a = (2.0 * Math.PI * k / steps)
+                val cur = q((r * sin(a)).toFloat(), y, (r * cos(a)).toFloat())
+                line(prev, cur, color, width)
+                prev = cur
+            }
+        }
+        fun box(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float) {
             val x0 = cx - sx / 2f; val x1 = cx + sx / 2f
             val y0 = cy - sy / 2f; val y1 = cy + sy / 2f
             val z0 = cz - sz / 2f; val z1 = cz + sz / 2f
             val fbl = q(x0, y0, z0); val fbr = q(x1, y0, z0); val ftr = q(x1, y1, z0); val ftl = q(x0, y1, z0)
             val bbl = q(x0, y0, z1); val bbr = q(x1, y0, z1); val btr = q(x1, y1, z1); val btl = q(x0, y1, z1)
-            poly(listOf(fbl, fbr, ftr, ftl), side)
-            poly(listOf(fbr, bbr, btr, ftr), Color.rgb(22, 34, 48))
-            poly(listOf(fbl, bbl, btl, ftl), Color.rgb(18, 28, 40))
-            poly(listOf(ftl, ftr, btr, btl), top)
+            val edge = Color.argb(130, 80, 120, 150)
+            poly(listOf(fbl, fbr, ftr, ftl), Color.rgb(22, 34, 48))
+            poly(listOf(fbr, bbr, btr, ftr), Color.rgb(16, 26, 38))
+            poly(listOf(fbl, bbl, btl, ftl), Color.rgb(14, 22, 34))
+            poly(listOf(ftl, ftr, btr, btl), Color.rgb(34, 52, 70))
             line(fbl, fbr, edge, dp(1.2f)); line(fbr, ftr, edge, dp(1.2f)); line(ftr, ftl, edge, dp(1.2f)); line(ftl, fbl, edge, dp(1.2f))
             line(ftl, btl, edge, dp(1f)); line(ftr, btr, edge, dp(1f)); line(fbr, bbr, edge, dp(1f))
         }
 
-        // 天花板 / 后墙 / 侧墙 / 地板（固定在世界坐标，随第一视角一起变换）
-        poly(listOf(q(-wallX, ceilY, nearZ), q(wallX, ceilY, nearZ), q(wallX, ceilY, backZ), q(-wallX, ceilY, backZ)), Color.rgb(7, 12, 22))
-        poly(listOf(q(-wallX, ceilY, backZ), q(wallX, ceilY, backZ), q(wallX, floorY, backZ), q(-wallX, floorY, backZ)), Color.rgb(12, 22, 38))
-        poly(listOf(q(-wallX, ceilY, nearZ), q(-wallX, ceilY, backZ), q(-wallX, floorY, backZ), q(-wallX, floorY, nearZ)), Color.rgb(9, 16, 28))
-        poly(listOf(q(wallX, ceilY, nearZ), q(wallX, ceilY, backZ), q(wallX, floorY, backZ), q(wallX, floorY, nearZ)), Color.rgb(9, 16, 28))
-        poly(listOf(q(-wallX, floorY, nearZ), q(wallX, floorY, nearZ), q(wallX, floorY, backZ), q(-wallX, floorY, backZ)), Color.rgb(8, 12, 20))
-
-        // 侧墙面板线 + 灯带
-        for (y in listOf(-0.55f, 0.2f, 0.85f)) {
-            line(q(-wallX, y, nearZ + 0.4f), q(-wallX, y, backZ), Color.argb(45, 120, 170, 210), dp(1.2f))
-            line(q(wallX, y, nearZ + 0.4f), q(wallX, y, backZ), Color.argb(45, 120, 170, 210), dp(1.2f))
+        // 360° 墙面
+        val segs = 16
+        for (i in 0 until segs) {
+            val a0 = Math.toRadians(i * 360.0 / segs)
+            val a1 = Math.toRadians((i + 1) * 360.0 / segs)
+            val x0 = (radius * sin(a0)).toFloat(); val z0 = (radius * cos(a0)).toFloat()
+            val x1 = (radius * sin(a1)).toFloat(); val z1 = (radius * cos(a1)).toFloat()
+            val a = q(x0, floorY, z0); val b = q(x1, floorY, z1); val c = q(x1, ceilY, z1); val d = q(x0, ceilY, z0)
+            poly(listOf(a, b, c, d), if (i % 2 == 0) Color.rgb(12, 22, 38) else Color.rgb(10, 18, 32))
+            line(a, d, Color.argb(80, 70, 110, 150), dp(1.5f))
+            for (y in listOf(-0.4f, 0.2f, 0.8f)) {
+                line(q(x0, y, z0), q(x1, y, z1), Color.argb(38, 110, 160, 205), dp(1f))
+            }
         }
-        for (z in listOf(1.6f, 3.0f, 4.4f, 5.8f)) {
-            line(q(-wallX, floorY, z), q(-wallX, ceilY, z), Color.argb(40, 110, 160, 205), dp(1f))
-            line(q(wallX, floorY, z), q(wallX, ceilY, z), Color.argb(40, 110, 160, 205), dp(1f))
-        }
-        line(q(-wallX, 0.55f, 1.2f), q(-wallX, 0.55f, 5.9f), Color.argb(150, 80, 180, 255), dp(3f))
-        line(q(wallX, 0.55f, 1.2f), q(wallX, 0.55f, 5.9f), Color.argb(150, 80, 180, 255), dp(3f))
+        // 墙面环形灯带
+        circle3D(radius - 0.03f, 0.55f, Color.argb(140, 80, 180, 255), dp(3f), steps = 48)
 
-        // 后墙：大窗/门框 + 面板网格
-        val zf = backZ - 0.02f
-        poly(listOf(q(-1.55f, -0.62f, zf), q(1.55f, -0.62f, zf), q(1.55f, 0.85f, zf), q(-1.55f, 0.85f, zf)), Color.rgb(18, 38, 62))
-        poly(listOf(q(-1.38f, -0.46f, zf - 0.01f), q(1.38f, -0.46f, zf - 0.01f), q(1.38f, 0.69f, zf - 0.01f), q(-1.38f, 0.69f, zf - 0.01f)), Color.rgb(28, 62, 98))
-        for (x in listOf(-1.55f, 1.55f)) {
-            line(q(x, -0.62f, zf), q(x, 0.85f, zf), Color.argb(210, 100, 200, 255), dp(3f))
+        // 地板网格
+        for (r in listOf(1.2f, 2.4f, 3.6f, 4.8f, 6.0f)) {
+            circle3D(r, floorY + 0.012f, Color.argb(38, 100, 150, 195), dp(1.2f), steps = 36)
         }
-        line(q(-1.55f, 0.85f, zf), q(1.55f, 0.85f, zf), Color.argb(210, 100, 200, 255), dp(3f))
-        line(q(-1.55f, -0.62f, zf), q(1.55f, -0.62f, zf), Color.argb(160, 100, 200, 255), dp(3f))
-        for (x in listOf(-0.45f, 0.45f)) line(q(x, -0.46f, zf), q(x, 0.69f, zf), Color.argb(140, 140, 210, 255), dp(2f))
-        line(q(-1.38f, 0.2f, zf), q(1.38f, 0.2f, zf), Color.argb(120, 140, 210, 255), dp(2f))
-        // 墙面网格
-        for (x in listOf(-2.6f, -2.0f, 2.0f, 2.6f)) line(q(x, -0.95f, zf), q(x, 1.35f, zf), Color.argb(34, 110, 160, 200), dp(1f))
-        for (y in listOf(-0.35f, 0.35f, 1.0f)) line(q(-wallX, y, zf), q(wallX, y, zf), Color.argb(34, 110, 160, 200), dp(1f))
-
-        // 天花板灯带（只放靠后位置，避免近处透视被拉成巨大光带）
-        for (lx in listOf(-1.45f, 0f, 1.45f)) {
-            val z0 = 4.4f; val z1 = 6.2f
-            poly(listOf(q(lx - 0.07f, ceilY - 0.03f, z0), q(lx + 0.07f, ceilY - 0.03f, z0), q(lx + 0.07f, ceilY - 0.03f, z1), q(lx - 0.07f, ceilY - 0.03f, z1)), Color.argb(190, 150, 205, 255))
-            line(q(lx, ceilY - 0.04f, z0), q(lx, ceilY - 0.04f, z1), Color.argb(30, 150, 205, 255), dp(6f))
+        for (k in 0 until 12) {
+            val a = Math.toRadians(k * 30.0)
+            line(
+                q((0.8f * sin(a)).toFloat(), floorY + 0.012f, (0.8f * cos(a)).toFloat()),
+                q((6.1f * sin(a)).toFloat(), floorY + 0.012f, (6.1f * cos(a)).toFloat()),
+                Color.argb(32, 100, 150, 195), dp(1.2f),
+            )
         }
 
-        // 地板透视网格 + 地砖
-        for (gx in -3..3) {
-            val a = q(gx.toFloat(), floorY + 0.01f, 0.9f); val b = q(gx.toFloat(), floorY + 0.01f, 6.5f)
-            line(a, b, Color.argb(38, 100, 150, 195), dp(1.2f))
+        // 天花板环线 + 灯带
+        for (r in listOf(2.2f, 3.8f, 5.2f)) {
+            circle3D(r, ceilY - 0.02f, Color.argb(26, 100, 150, 195), dp(1f), steps = 36)
         }
-        for (gz in 1..7) {
-            val a = q(-wallX, floorY + 0.01f, gz.toFloat()); val b = q(wallX, floorY + 0.01f, gz.toFloat())
-            line(a, b, Color.argb(34, 100, 150, 195), dp(1.2f))
-        }
-        // 机械臂底座平台
-        val c1 = q(-0.95f, floorY + 0.015f, 1.7f); val c2 = q(0.95f, floorY + 0.015f, 1.7f)
-        val c3 = q(0f, floorY + 0.015f, 0.75f); val c4 = q(0f, floorY + 0.015f, 2.65f)
-        if (c1[2] > 0f && c2[2] > 0f && c3[2] > 0f && c4[2] > 0f) {
-            fillPaint.color = Color.argb(150, 16, 30, 46)
-            canvas.drawOval(minOf(c1[0], c2[0]), c3[1], maxOf(c1[0], c2[0]), c4[1], fillPaint)
-            strokePaint.color = Color.argb(150, 90, 180, 235)
-            strokePaint.strokeWidth = dp(2f)
-            canvas.drawOval(minOf(c1[0], c2[0]), c3[1], maxOf(c1[0], c2[0]), c4[1], strokePaint)
+        for (k in 0 until 8) {
+            val a0 = Math.toRadians(k * 45.0 + 4.0)
+            val a1 = Math.toRadians(k * 45.0 + 18.0)
+            val p0 = q((4.0f * sin(a0)).toFloat(), ceilY - 0.03f, (4.0f * cos(a0)).toFloat())
+            val p1 = q((4.0f * sin(a1)).toFloat(), ceilY - 0.03f, (4.0f * cos(a1)).toFloat())
+            line(p0, p1, Color.argb(45, 150, 205, 255), dp(18f))
+            line(p0, p1, Color.argb(220, 170, 220, 255), dp(6f))
         }
 
-        // 背景道具：两侧堆放的箱子（给场景纵深）
-        box(-2.35f, floorY + 0.28f, 4.65f, 0.92f, 0.56f, 0.72f, Color.rgb(26, 42, 58), Color.rgb(38, 58, 78), Color.argb(160, 90, 130, 160))
-        box(-2.30f, floorY + 0.70f, 4.60f, 0.56f, 0.28f, 0.52f, Color.rgb(30, 46, 62), Color.rgb(42, 62, 82), Color.argb(150, 90, 130, 160))
-        box(2.30f, floorY + 0.30f, 4.85f, 1.0f, 0.60f, 0.72f, Color.rgb(28, 42, 58), Color.rgb(40, 58, 78), Color.argb(160, 90, 130, 160))
-        box(2.26f, floorY + 0.74f, 4.80f, 0.62f, 0.28f, 0.52f, Color.rgb(32, 46, 62), Color.rgb(44, 62, 82), Color.argb(150, 90, 130, 160))
+        // 后墙/侧墙的窗（3 个方向，随视角转动）
+        for (angDeg in listOf(0.0, 120.0, 240.0)) {
+            val ang = Math.toRadians(angDeg)
+            val rr = radius - 0.06f
+            val cx = (rr * sin(ang)).toFloat()
+            val cz = (rr * cos(ang)).toFloat()
+            val tx = cos(ang).toFloat()
+            val tz = (-sin(ang)).toFloat()
+            fun wp(offset: Float, y: Float): FloatArray = q(cx + tx * offset, y, cz + tz * offset)
+            poly(listOf(wp(-1.35f, -0.58f), wp(1.35f, -0.58f), wp(1.35f, 0.85f), wp(-1.35f, 0.85f)), Color.rgb(17, 38, 64))
+            poly(listOf(wp(-1.20f, -0.43f), wp(1.20f, -0.43f), wp(1.20f, 0.70f), wp(-1.20f, 0.70f)), Color.rgb(26, 62, 100))
+            line(wp(-1.35f, 0.85f), wp(1.35f, 0.85f), Color.argb(200, 100, 200, 255), dp(3f))
+            line(wp(-1.35f, -0.58f), wp(1.35f, -0.58f), Color.argb(150, 100, 200, 255), dp(3f))
+            line(wp(-1.35f, -0.58f), wp(-1.35f, 0.85f), Color.argb(180, 100, 200, 255), dp(3f))
+            line(wp(1.35f, -0.58f), wp(1.35f, 0.85f), Color.argb(180, 100, 200, 255), dp(3f))
+        }
+
+        // 周围箱子（给 360° 房间纵深）
+        for ((i, angDeg) in listOf(35.0, 100.0, 170.0, 230.0, 300.0).withIndex()) {
+            val ang = Math.toRadians(angDeg)
+            val rr = 4.9f
+            val bx = (rr * sin(ang)).toFloat()
+            val bz = (rr * cos(ang)).toFloat()
+            val big = if (i % 2 == 0) 0.95f else 0.78f
+            box(bx, floorY + 0.30f, bz, big, 0.60f, 0.72f)
+            box(bx + 0.05f, floorY + 0.72f, bz - 0.05f, big * 0.58f, 0.26f, 0.52f)
+        }
     }
 
     /** 第一视角机械臂：固定在世界坐标，不随风块选择单独移动；视角转动时与闪块一起变换。 */
