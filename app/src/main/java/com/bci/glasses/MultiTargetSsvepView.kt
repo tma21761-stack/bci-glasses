@@ -156,8 +156,11 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     fun resetArm() {
         armIndex = -1
         armStartNanos = System.nanoTime()
-        targetYaw = 0f
-        targetPitch = 0f
+        // 3D 第一视角：识别后保持当前视角，不自动回到正前方（“不要复位”）
+        if (!(layoutMode == 3 && !freeLayout)) {
+            targetYaw = 0f
+            targetPitch = 0f
+        }
         invalidate()
     }
 
