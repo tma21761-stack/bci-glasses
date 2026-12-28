@@ -716,11 +716,11 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     }
 
     private fun update3DLayout(w: Float, h: Float) {
-        // 闪块固定在世界坐标里，跟着视角一起转动/缩放；不是屏幕 HUD
+        // 闪块固定在“眼镜/相机”坐标系里：视角转动时闪块跟着眼镜走（屏幕位置固定），背景房间相对转动
         val f = minOf(w, h) * 0.92f
         for (i in 0 until 4) {
             val p = blockWorld[i % blockWorld.size]
-            val q = project3D(p[0], p[1], p[2], w, h)
+            val q = projectHud(p[0], p[1], p[2], w, h)
             val z = q[2].coerceAtLeast(0.4f)
             val bw = f * 1.05f / z
             val bh = f * 0.62f / z
@@ -729,8 +729,8 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     }
 
     /**
-     * 360° 第一视角房间：墙、地板、天花板、灯带、箱子、四个闪块和机械臂都固定在世界坐标。
-     * 视角可以连续累加旋转（一直往右 / 再往上）；闪块和机械臂一起跟着视角转动/移动，不是屏幕 HUD。
+     * 360° 第一视角房间：墙、地板、天花板、灯带、箱子固定在世界坐标，随视角连续旋转。
+     * 四个闪块和机械臂固定在眼镜/相机里（相对眼镜固定），视角转动时它们留在视野原位置。
      */
     private fun drawBackground3D(canvas: Canvas, w: Float, h: Float) {
         bgPaint.shader = LinearGradient(
@@ -860,10 +860,10 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
 
     /** 第一视角机械臂：固定在世界坐标，不随风块选择单独移动；视角转动时与闪块一起变换。 */
     private fun drawRobotArm3D(canvas: Canvas, w: Float, h: Float) {
-        val base = project3D(0f, -0.70f, 1.7f, w, h)
-        val elbow = project3D(0.65f, -0.38f, 1.9f, w, h)
-        val wrist = project3D(0.38f, -0.16f, 2.2f, w, h)
-        val tip = project3D(0.32f, 0.08f, 2.5f, w, h)
+        val base = projectHud(0f, -0.70f, 1.7f, w, h)
+        val elbow = projectHud(0.65f, -0.38f, 1.9f, w, h)
+        val wrist = projectHud(0.38f, -0.16f, 2.2f, w, h)
+        val tip = projectHud(0.32f, 0.08f, 2.5f, w, h)
         if (base[2] <= 0f || elbow[2] <= 0f || wrist[2] <= 0f) return
         val bScale = (2.0f / base[2]).coerceIn(0.6f, 1.8f)
         // 底座
