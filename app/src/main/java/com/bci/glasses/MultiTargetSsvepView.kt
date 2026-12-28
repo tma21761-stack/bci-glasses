@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -99,6 +100,7 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     private var viewPitch = 0f
     private var targetYaw = 0f
     private var targetPitch = 0f
+    private val polyPath = Path()
     private var viewWidth = 0
     private var viewHeight = 0
     private var freeLayout = false
@@ -465,7 +467,7 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
             canvas.drawRoundRect(left, top, left + bw, top + bh, dp(8f), dp(8f), strokePaint)
             drawFitted(canvas, modeText, left + bw / 2f, top + bh * 0.70f, bw - dp(6f), sp(12f), Color.rgb(210, 240, 255))
         }
-        if (sceneEnabled && !calibrationMode && !controlMode && sceneTaskCount > 0) {
+        if (sceneEnabled && !calibrationMode && !controlMode && sceneTaskCount > 0 && (freeLayout || layoutMode != 3)) {
             drawFitted(
                 canvas, "任务完成 $sceneTaskCount", w * 0.88f, h * 0.055f, w * 0.20f, sp(12f),
                 Color.rgb(150, 225, 180),
@@ -556,16 +558,18 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
                 on -> Color.rgb(55, 65, 70)
                 else -> Color.rgb(150, 170, 180)
             }
-            drawFitted(
-                canvas,
-                "ρ %.2f".format(scores[i]),
-                rect.centerX(), rect.bottom - dp(10f), rect.width() - dp(16f), sp(12f),
-                withAlpha(scoreColor, if (hidden) alpha else 1f),
-            )
+            if (freeLayout || layoutMode != 3) {
+                drawFitted(
+                    canvas,
+                    "ρ %.2f".format(scores[i]),
+                    rect.centerX(), rect.bottom - dp(10f), rect.width() - dp(16f), sp(12f),
+                    withAlpha(scoreColor, if (hidden) alpha else 1f),
+                )
+            }
         }
 
-        // 四频率实时评分条（阈值线 + 当前评分）
-        run {
+        // 四频率实时评分条（阈值线 + 当前评分）；3D 沉浸场景只保留四个方向
+        if (freeLayout || layoutMode != 3) run {
             val barW = w * 0.16f
             val barH = dp(8f)
             val gap = w * 0.025f
@@ -607,18 +611,20 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
             canvas.drawLine(cx, cy - cross, cx, cy + cross, strokePaint)
         }
 
-        // 底部状态
-        val statusColor = when {
-            statusText.startsWith("connected") -> Color.rgb(120, 230, 160)
-            statusText.contains("buffering") -> Color.rgb(240, 210, 100)
-            else -> Color.rgb(240, 150, 120)
+        // 底部状态（3D 沉浸场景隐藏调试数字，只保留四个方向 + 机械臂）
+        if (freeLayout || layoutMode != 3) {
+            val statusColor = when {
+                statusText.startsWith("connected") -> Color.rgb(120, 230, 160)
+                statusText.contains("buffering") -> Color.rgb(240, 210, 100)
+                else -> Color.rgb(240, 150, 120)
+            }
+            drawFitted(canvas, statusText, w / 2f, h * 0.83f, w - dp(40f), sp(12f), statusColor)
+            drawFitted(
+                canvas,
+                "阈值 %.2f　　余量 %.2f　　试次 %d".format(threshold, margin, trialCount),
+                w / 2f, h * 0.868f, w - dp(40f), sp(15f), Color.WHITE,
+            )
         }
-        drawFitted(canvas, statusText, w / 2f, h * 0.83f, w - dp(40f), sp(12f), statusColor)
-        drawFitted(
-            canvas,
-            "阈值 %.2f　　余量 %.2f　　试次 %d".format(threshold, margin, trialCount),
-            w / 2f, h * 0.868f, w - dp(40f), sp(15f), Color.WHITE,
-        )
 
         val hint = when (state) {
             STATE_SELECTED -> "已选择 ${targets.getOrNull(selectedIndex)?.label ?: ""} · 其他闪块已隐藏（3 s 后恢复）"
@@ -715,58 +721,117 @@ class MultiTargetSsvepView(context: Context) : View(context), Choreographer.Fram
     }
 
     private fun drawBackground3D(canvas: Canvas, w: Float, h: Float) {
-        val horizon = h * 0.48f
         bgPaint.shader = LinearGradient(
-            0f, 0f, 0f, horizon,
-            intArrayOf(Color.rgb(8, 14, 34), Color.rgb(20, 32, 62), Color.rgb(46, 58, 82)),
-            floatArrayOf(0f, 0.65f, 1f),
+            0f, 0f, 0f, h,
+            intArrayOf(Color.rgb(4, 7, 14), Color.rgb(8, 14, 26), Color.rgb(2, 3, 7)),
+            floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, w, horizon, bgPaint)
-        bgPaint.shader = LinearGradient(
-            0f, horizon, 0f, h,
-            intArrayOf(Color.rgb(22, 28, 38), Color.rgb(8, 11, 16), Color.rgb(2, 3, 6)),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, horizon, w, h, bgPaint)
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
         bgPaint.shader = null
-        // 星点
-        for (i in 0 until 48) {
-            val x = ((i * 197 + 31) % 997) / 997f * w
-            val y = ((i * 89 + 17) % 991) / 991f * horizon * 0.88f
-            bgPaint.color = Color.argb(30 + (i * 13) % 38, 190, 215, 255)
-            canvas.drawCircle(x, y, dp(1.0f + (i % 3) * 0.5f), bgPaint)
+
+        val floorY = -0.95f
+        val ceilY = 1.35f
+        val wallX = 3.3f
+        val backZ = 6.6f
+        val nearZ = 0.65f
+
+        fun q(x: Float, y: Float, z: Float): FloatArray = project3D(x, y, z, w, h)
+        fun poly(pts: List<FloatArray>, color: Int) {
+            if (pts.any { it[2] <= 0f }) return
+            polyPath.reset()
+            polyPath.moveTo(pts[0][0], pts[0][1])
+            for (i in 1 until pts.size) polyPath.lineTo(pts[i][0], pts[i][1])
+            polyPath.close()
+            fillPaint.color = color
+            canvas.drawPath(polyPath, fillPaint)
         }
-        // 地面透视网格（固定在世界坐标，随视角一起转，保持与机械臂/闪块相对位置固定）
-        val floorY = -1.0f
-        strokePaint.strokeWidth = dp(1.0f)
-        strokePaint.color = Color.argb(46, 90, 140, 190)
-        for (gx in -4..4) {
-            val a = project3D(gx.toFloat(), floorY, 1.1f, w, h)
-            val b = project3D(gx.toFloat(), floorY, 8f, w, h)
-            if (a[2] > 0f && b[2] > 0f) canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
+        fun line(a: FloatArray, b: FloatArray, color: Int, width: Float) {
+            if (a[2] <= 0f || b[2] <= 0f) return
+            strokePaint.color = color
+            strokePaint.strokeWidth = width
+            canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
+        }
+        fun box(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, side: Int, top: Int, edge: Int) {
+            val x0 = cx - sx / 2f; val x1 = cx + sx / 2f
+            val y0 = cy - sy / 2f; val y1 = cy + sy / 2f
+            val z0 = cz - sz / 2f; val z1 = cz + sz / 2f
+            val fbl = q(x0, y0, z0); val fbr = q(x1, y0, z0); val ftr = q(x1, y1, z0); val ftl = q(x0, y1, z0)
+            val bbl = q(x0, y0, z1); val bbr = q(x1, y0, z1); val btr = q(x1, y1, z1); val btl = q(x0, y1, z1)
+            poly(listOf(fbl, fbr, ftr, ftl), side)
+            poly(listOf(fbr, bbr, btr, ftr), Color.rgb(22, 34, 48))
+            poly(listOf(fbl, bbl, btl, ftl), Color.rgb(18, 28, 40))
+            poly(listOf(ftl, ftr, btr, btl), top)
+            line(fbl, fbr, edge, dp(1.2f)); line(fbr, ftr, edge, dp(1.2f)); line(ftr, ftl, edge, dp(1.2f)); line(ftl, fbl, edge, dp(1.2f))
+            line(ftl, btl, edge, dp(1f)); line(ftr, btr, edge, dp(1f)); line(fbr, bbr, edge, dp(1f))
+        }
+
+        // 天花板 / 后墙 / 侧墙 / 地板（固定在世界坐标，随第一视角一起变换）
+        poly(listOf(q(-wallX, ceilY, nearZ), q(wallX, ceilY, nearZ), q(wallX, ceilY, backZ), q(-wallX, ceilY, backZ)), Color.rgb(7, 12, 22))
+        poly(listOf(q(-wallX, ceilY, backZ), q(wallX, ceilY, backZ), q(wallX, floorY, backZ), q(-wallX, floorY, backZ)), Color.rgb(12, 22, 38))
+        poly(listOf(q(-wallX, ceilY, nearZ), q(-wallX, ceilY, backZ), q(-wallX, floorY, backZ), q(-wallX, floorY, nearZ)), Color.rgb(9, 16, 28))
+        poly(listOf(q(wallX, ceilY, nearZ), q(wallX, ceilY, backZ), q(wallX, floorY, backZ), q(wallX, floorY, nearZ)), Color.rgb(9, 16, 28))
+        poly(listOf(q(-wallX, floorY, nearZ), q(wallX, floorY, nearZ), q(wallX, floorY, backZ), q(-wallX, floorY, backZ)), Color.rgb(8, 12, 20))
+
+        // 侧墙面板线 + 灯带
+        for (y in listOf(-0.55f, 0.2f, 0.85f)) {
+            line(q(-wallX, y, nearZ + 0.4f), q(-wallX, y, backZ), Color.argb(45, 120, 170, 210), dp(1.2f))
+            line(q(wallX, y, nearZ + 0.4f), q(wallX, y, backZ), Color.argb(45, 120, 170, 210), dp(1.2f))
+        }
+        for (z in listOf(1.6f, 3.0f, 4.4f, 5.8f)) {
+            line(q(-wallX, floorY, z), q(-wallX, ceilY, z), Color.argb(40, 110, 160, 205), dp(1f))
+            line(q(wallX, floorY, z), q(wallX, ceilY, z), Color.argb(40, 110, 160, 205), dp(1f))
+        }
+        line(q(-wallX, 0.55f, 1.2f), q(-wallX, 0.55f, 5.9f), Color.argb(150, 80, 180, 255), dp(3f))
+        line(q(wallX, 0.55f, 1.2f), q(wallX, 0.55f, 5.9f), Color.argb(150, 80, 180, 255), dp(3f))
+
+        // 后墙：大窗/门框 + 面板网格
+        val zf = backZ - 0.02f
+        poly(listOf(q(-1.55f, -0.62f, zf), q(1.55f, -0.62f, zf), q(1.55f, 0.85f, zf), q(-1.55f, 0.85f, zf)), Color.rgb(18, 38, 62))
+        poly(listOf(q(-1.38f, -0.46f, zf - 0.01f), q(1.38f, -0.46f, zf - 0.01f), q(1.38f, 0.69f, zf - 0.01f), q(-1.38f, 0.69f, zf - 0.01f)), Color.rgb(28, 62, 98))
+        for (x in listOf(-1.55f, 1.55f)) {
+            line(q(x, -0.62f, zf), q(x, 0.85f, zf), Color.argb(210, 100, 200, 255), dp(3f))
+        }
+        line(q(-1.55f, 0.85f, zf), q(1.55f, 0.85f, zf), Color.argb(210, 100, 200, 255), dp(3f))
+        line(q(-1.55f, -0.62f, zf), q(1.55f, -0.62f, zf), Color.argb(160, 100, 200, 255), dp(3f))
+        for (x in listOf(-0.45f, 0.45f)) line(q(x, -0.46f, zf), q(x, 0.69f, zf), Color.argb(140, 140, 210, 255), dp(2f))
+        line(q(-1.38f, 0.2f, zf), q(1.38f, 0.2f, zf), Color.argb(120, 140, 210, 255), dp(2f))
+        // 墙面网格
+        for (x in listOf(-2.6f, -2.0f, 2.0f, 2.6f)) line(q(x, -0.95f, zf), q(x, 1.35f, zf), Color.argb(34, 110, 160, 200), dp(1f))
+        for (y in listOf(-0.35f, 0.35f, 1.0f)) line(q(-wallX, y, zf), q(wallX, y, zf), Color.argb(34, 110, 160, 200), dp(1f))
+
+        // 天花板灯带（只放靠后位置，避免近处透视被拉成巨大光带）
+        for (lx in listOf(-1.45f, 0f, 1.45f)) {
+            val z0 = 4.4f; val z1 = 6.2f
+            poly(listOf(q(lx - 0.07f, ceilY - 0.03f, z0), q(lx + 0.07f, ceilY - 0.03f, z0), q(lx + 0.07f, ceilY - 0.03f, z1), q(lx - 0.07f, ceilY - 0.03f, z1)), Color.argb(190, 150, 205, 255))
+            line(q(lx, ceilY - 0.04f, z0), q(lx, ceilY - 0.04f, z1), Color.argb(30, 150, 205, 255), dp(6f))
+        }
+
+        // 地板透视网格 + 地砖
+        for (gx in -3..3) {
+            val a = q(gx.toFloat(), floorY + 0.01f, 0.9f); val b = q(gx.toFloat(), floorY + 0.01f, 6.5f)
+            line(a, b, Color.argb(38, 100, 150, 195), dp(1.2f))
         }
         for (gz in 1..7) {
-            val a = project3D(-4f, floorY, gz.toFloat(), w, h)
-            val b = project3D(4f, floorY, gz.toFloat(), w, h)
-            if (a[2] > 0f && b[2] > 0f) canvas.drawLine(a[0], a[1], b[0], b[1], strokePaint)
+            val a = q(-wallX, floorY + 0.01f, gz.toFloat()); val b = q(wallX, floorY + 0.01f, gz.toFloat())
+            line(a, b, Color.argb(34, 100, 150, 195), dp(1.2f))
         }
-        // 地平线
-        strokePaint.color = Color.argb(110, 120, 170, 210)
-        strokePaint.strokeWidth = dp(1.5f)
-        canvas.drawLine(0f, horizon, w, horizon, strokePaint)
-        // 收纳区地垫（固定在世界坐标）
-        val pad = project3D(1.30f, -0.52f, 2.5f, w, h)
-        if (pad[2] > 0f) {
-            val pr = dp(40f) * (2.2f / pad[2]).coerceIn(0.7f, 1.6f)
-            fillPaint.color = Color.argb(150, 30, 52, 72)
-            canvas.drawOval(pad[0] - pr * 1.5f, pad[1] - pr * 0.55f, pad[0] + pr * 1.5f, pad[1] + pr * 0.55f, fillPaint)
-            strokePaint.color = Color.argb(180, 120, 180, 220)
+        // 机械臂底座平台
+        val c1 = q(-0.95f, floorY + 0.015f, 1.7f); val c2 = q(0.95f, floorY + 0.015f, 1.7f)
+        val c3 = q(0f, floorY + 0.015f, 0.75f); val c4 = q(0f, floorY + 0.015f, 2.65f)
+        if (c1[2] > 0f && c2[2] > 0f && c3[2] > 0f && c4[2] > 0f) {
+            fillPaint.color = Color.argb(150, 16, 30, 46)
+            canvas.drawOval(minOf(c1[0], c2[0]), c3[1], maxOf(c1[0], c2[0]), c4[1], fillPaint)
+            strokePaint.color = Color.argb(150, 90, 180, 235)
             strokePaint.strokeWidth = dp(2f)
-            canvas.drawOval(pad[0] - pr * 1.5f, pad[1] - pr * 0.55f, pad[0] + pr * 1.5f, pad[1] + pr * 0.55f, strokePaint)
-            drawFitted(canvas, "收纳区", pad[0], pad[1] + dp(4f), dp(78f), sp(11f), Color.rgb(190, 220, 240))
+            canvas.drawOval(minOf(c1[0], c2[0]), c3[1], maxOf(c1[0], c2[0]), c4[1], strokePaint)
         }
+
+        // 背景道具：两侧堆放的箱子（给场景纵深）
+        box(-2.35f, floorY + 0.28f, 4.65f, 0.92f, 0.56f, 0.72f, Color.rgb(26, 42, 58), Color.rgb(38, 58, 78), Color.argb(160, 90, 130, 160))
+        box(-2.30f, floorY + 0.70f, 4.60f, 0.56f, 0.28f, 0.52f, Color.rgb(30, 46, 62), Color.rgb(42, 62, 82), Color.argb(150, 90, 130, 160))
+        box(2.30f, floorY + 0.30f, 4.85f, 1.0f, 0.60f, 0.72f, Color.rgb(28, 42, 58), Color.rgb(40, 58, 78), Color.argb(160, 90, 130, 160))
+        box(2.26f, floorY + 0.74f, 4.80f, 0.62f, 0.28f, 0.52f, Color.rgb(32, 46, 62), Color.rgb(44, 62, 82), Color.argb(150, 90, 130, 160))
     }
 
     /** 第一视角机械臂：固定在世界坐标，不随风块选择单独移动；视角转动时与闪块一起变换。 */
